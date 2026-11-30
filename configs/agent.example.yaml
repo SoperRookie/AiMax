@@ -1,36 +1,52 @@
-# AvMax agent runtime local configuration template.
-# Keep real keys out of commits. Prefer environment variables for shared or CI usage.
+# AvMax 智能体运行时的本地配置模板。
+#
+# 用法：把本文件复制为 configs/agent.local.yaml 再填写（该文件已被 git 忽略）。
+# 适用范围：智能体 REPL、终端界面、Web 界面、MCP 服务。
+#   直接运行 main_idea2video.py / main_script2video.py 用的是 idea2video*.yaml /
+#   script2video*.yaml，那是另一套配置，不要混用。
+#
+# 不要把真实密钥提交到仓库。每一项都可以用 AVMAX_* 环境变量覆盖，且环境变量优先，
+# 例如 AVMAX_LLM_API_KEY；多人共用或 CI 环境建议只用环境变量。
 
+# 对话与规划用的大模型：负责对话、选择工具、写故事/剧本/分镜。
+# 模型必须支持工具调用；image_selection.num_candidates 大于 1 时还必须支持看图。
 llm:
-  model_provider: openai
-  model: <YOUR_LLM_MODEL>
-  base_url: <YOUR_LLM_BASE_URL>
-  api_key: ''
+  model_provider: openai          # 接口协议，OpenAI 兼容接口填 openai
+  model: <YOUR_LLM_MODEL>         # 模型名，例如 gpt-4o；本地 Ollama 填 qwen3-vl:8b 这类名字
+  base_url: <YOUR_LLM_BASE_URL>   # 接口地址，例如 https://openrouter.ai/api/v1；Ollama 为 http://127.0.0.1:11434/v1
+  api_key: ''                     # 密钥；Ollama 不校验，随便填一个非空值即可
 
+# 图像生成：角色肖像和每个镜头的关键帧。只在渲染阶段用到。
+# 具体实现按 base_url 的域名自动选择，目前只支持 openrouter.ai 和 yunwu.ai。
 image:
   model: <YOUR_IMAGE_MODEL>
   base_url: <YOUR_IMAGE_BASE_URL>
-  api_key: ''
+  api_key: ''                     # 留空时回退使用 llm.api_key
 
-# Keyframes: generate candidates concurrently and compare with the configured LLM.
-# Set to 1 to generate one image without VLM selection. The LLM must support vision.
+# 关键帧挑选：每个关键帧并发生成若干张候选图，再由上面的 llm 看图选出最好的一张。
+# 设为 1 表示只生成一张、不做挑选（此时 llm 不需要支持看图）。
 image_selection:
   num_candidates: 2
 
+# 视频生成：把关键帧变成逐镜头的视频片段。只在渲染阶段用到。
+# 和 image 一样按 base_url 的域名选择实现，只支持 openrouter.ai 和 yunwu.ai。
 video:
   model: <YOUR_VIDEO_MODEL>
   base_url: <YOUR_VIDEO_BASE_URL>
-  api_key: ''
+  api_key: ''                     # 留空时回退使用 llm.api_key
 
-# Optional. Fill these only when using novel2video planning.
+# 可选。只有使用 novel2video（小说转视频）规划时才需要。
+# 向量模型：把小说切块后做向量检索。
 embedding:
   model_provider: openai
-  model: <YOUR_EMBEDDING_MODEL>
+  model: <YOUR_EMBEDDING_MODEL>           # 例如 BAAI/bge-m3；Ollama 填 bge-m3
   base_url: <YOUR_EMBEDDING_BASE_URL>
   api_key: ''
 
-# Optional. Fill these only when using novel2video planning.
+# 可选。只有使用 novel2video（小说转视频）规划时才需要。
+# 重排序模型：对检索结果重新排序。接口需提供 SiliconFlow 风格的 POST {base_url}/rerank，
+# 官方 Ollama 没有这个接口。
 reranker:
-  model: <YOUR_RERANKER_MODEL>
+  model: <YOUR_RERANKER_MODEL>            # 例如 BAAI/bge-reranker-v2-m3
   base_url: <YOUR_RERANKER_BASE_URL>
   api_key: ''
