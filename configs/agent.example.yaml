@@ -17,11 +17,44 @@ llm:
   api_key: ''                     # 密钥；Ollama 不校验，随便填一个非空值即可
 
 # 图像生成：角色肖像和每个镜头的关键帧。只在渲染阶段用到。
-# 具体实现按 base_url 的域名自动选择，目前只支持 openrouter.ai 和 yunwu.ai。
+# 具体实现按 base_url 的域名自动选择（openrouter.ai 或 yunwu.ai）；本地 ComfyUI 见下方说明。
 image:
   model: <YOUR_IMAGE_MODEL>
   base_url: <YOUR_IMAGE_BASE_URL>
   api_key: ''                     # 留空时回退使用 llm.api_key
+
+# 用本地 ComfyUI 生成图像时，把上面的 image 段换成下面这样（video 段同理）。
+# 本地地址没有可识别的域名，所以必须写 provider: comfyui。
+# workflow 是在 ComfyUI 里用“导出 (API)”得到的 JSON，相对路径以工作区根目录为准。
+# JSON 里用 {{占位符}} 标出由 AvMax 填入的值：
+#   {{prompt}} {{negative_prompt}} {{seed}} {{width}} {{height}}
+#   {{image_1}} {{image_2}} ...   参考图，填在 LoadImage 节点的 image 上；
+#                                 图像：角色肖像等参考图；视频：image_1 首帧、image_2 尾帧
+#   其他名字                      从 params 里取，例如 {{steps}}、{{frames}}
+# 某次调用没有提供的参考图，对应的 LoadImage 节点会被自动摘掉；参考图多于占位符时，
+# 多出来的会拼成一张图放进最后一个占位符。
+#
+# image:
+#   provider: comfyui
+#   base_url: http://127.0.0.1:8188            # 可省略，默认就是这个；桌面版通常是 8000
+#   workflow: configs/comfyui/image.json       # 必填
+#   reference_workflow: ''                     # 可选：带参考图时改用这个工作流
+#   width: 1280                                # 可选：固定输出尺寸，不填则用管线请求的尺寸
+#   height: 720
+#   negative_prompt: ''
+#   timeout_seconds: 1800                      # 单次任务超时，含在 ComfyUI 里排队的时间
+#   params:                                    # 工作流里自定义占位符的值
+#     steps: 20
+#
+# video:
+#   provider: comfyui
+#   workflow: configs/comfyui/video.json
+#   width: 832
+#   height: 480
+#   timeout_seconds: 3600
+#   params:
+#     frames: 81
+#     fps: 16
 
 # 关键帧挑选：每个关键帧并发生成若干张候选图，再由上面的 llm 看图选出最好的一张。
 # 设为 1 表示只生成一张、不做挑选（此时 llm 不需要支持看图）。
@@ -29,7 +62,7 @@ image_selection:
   num_candidates: 2
 
 # 视频生成：把关键帧变成逐镜头的视频片段。只在渲染阶段用到。
-# 和 image 一样按 base_url 的域名选择实现，只支持 openrouter.ai 和 yunwu.ai。
+# 和 image 一样按 base_url 的域名选择实现；本地 ComfyUI 的写法见上方说明。
 video:
   model: <YOUR_VIDEO_MODEL>
   base_url: <YOUR_VIDEO_BASE_URL>

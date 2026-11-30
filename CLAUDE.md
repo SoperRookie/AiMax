@@ -58,7 +58,7 @@ npm test           # vitest
 
 存在两套相互独立的配置体系，不要混用：
 
-- **智能体运行时**（智能体 REPL、终端界面、Web 界面、MCP）：`configs/agent.local.yaml`，由 `configs/agent.example.yaml` 复制而来，已被 git 忽略。包含 `llm`、`image`、`video`、`image_selection` 等段，小说规划还需要 `embedding`/`reranker`。每个值都可以被 `AVMAX_*` 环境变量覆盖，且环境变量优先（见 `agent_runtime/config.py`）。图像/视频的具体实现是根据 `base_url` 的域名（`openrouter.ai` 或 `yunwu.ai`）选择的，而不是靠某个 provider 配置项。
+- **智能体运行时**（智能体 REPL、终端界面、Web 界面、MCP）：`configs/agent.local.yaml`，由 `configs/agent.example.yaml` 复制而来，已被 git 忽略。包含 `llm`、`image`、`video`、`image_selection` 等段，小说规划还需要 `embedding`/`reranker`。每个值都可以被 `AVMAX_*` 环境变量覆盖，且环境变量优先（见 `agent_runtime/config.py`）。图像/视频的具体实现是根据 `base_url` 的域名（`openrouter.ai` 或 `yunwu.ai`）选择的；唯一的例外是本地 ComfyUI，要显式写 `provider: comfyui` 并用 `workflow` 指向一份 API 格式的工作流 JSON（占位符语法见 `tools/comfyui_client.py`）。
 - **直跑管线**（`main_idea2video.py`、`main_script2video.py`）：`configs/idea2video*.yaml` / `configs/script2video*.yaml`，其中 `image_generator`/`video_generator` 以 `class_path` + `init_args` 的形式给出，由 `tools/render_backend.py` 实例化，并可为每个服务配置限流。
 
 `run_shell` 是内置的智能体工具，只有设置了 `AVMAX_ENABLE_RUN_SHELL` 才会启用。

@@ -19,7 +19,8 @@ chat_model:
 # 图像生成：角色肖像和关键帧。
 # class_path 指定实现类，写成 tools.<类名>；init_args 是传给该类构造函数的参数。
 # 可选的类：ImageGeneratorNanobananaGoogleAPI、ImageGeneratorNanobananaYunwuAPI、
-#           ImageGeneratorDoubaoSeedreamYunwuAPI、ImageGeneratorOpenRouterAPI
+#           ImageGeneratorDoubaoSeedreamYunwuAPI、ImageGeneratorOpenRouterAPI、
+#           ImageGeneratorComfyUI（本地 ComfyUI，init_args 见 configs/agent.example.yaml 的说明）
 image_generator:
   class_path: tools.ImageGeneratorNanobananaGoogleAPI
   init_args:
@@ -32,7 +33,7 @@ image_generator:
 # 视频生成：把关键帧变成镜头片段。写法同上。
 # 可选的类：VideoGeneratorVeoGoogleAPI、VideoGeneratorVeoYunwuAPI、
 #           VideoGeneratorDoubaoSeedanceYunwuAPI、VideoGeneratorOmniYunwuAPI、
-#           VideoGeneratorOpenRouterAPI
+#           VideoGeneratorOpenRouterAPI、VideoGeneratorComfyUI（本地 ComfyUI）
 video_generator:
   class_path: tools.VideoGeneratorVeoGoogleAPI
   init_args:

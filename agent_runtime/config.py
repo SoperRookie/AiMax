@@ -129,11 +129,49 @@ def api_provider_from_base_url(base_url: str) -> str:
     return ""
 
 
-def video_provider(workspace_root: str | Path = ".") -> str:
-    """Infer the video API relay/provider from video.base_url.
+def image_provider(workspace_root: str | Path = ".") -> str:
+    """Explicit image.provider (needed for local backends such as comfyui), else inferred from image.base_url."""
+    explicit = config_value("image", "provider", ["AVMAX_IMAGE_PROVIDER"], "", workspace_root).strip().lower()
+    return explicit or api_provider_from_base_url(image_base_url(workspace_root))
 
-    This is not a model provider setting. OpenRouter/Yunwu are transport/API
-    gateways here, so users should configure base_url and let the adapter pick
-    the matching implementation.
+
+def video_provider(workspace_root: str | Path = ".") -> str:
+    """Explicit video.provider, else inferred from video.base_url.
+
+    OpenRouter/Yunwu are API gateways recognised by their domain, so users
+    only configure base_url for them. A local backend such as comfyui has no
+    recognisable domain and must be named with ``provider``.
     """
-    return api_provider_from_base_url(video_base_url(workspace_root))
+    explicit = config_value("video", "provider", ["AVMAX_VIDEO_PROVIDER"], "", workspace_root).strip().lower()
+    return explicit or api_provider_from_base_url(video_base_url(workspace_root))
+
+
+def comfyui_options(section: str, workspace_root: str | Path = ".") -> dict[str, Any]:
+    """Constructor arguments for the ComfyUI generator configured in *section* ("image" or "video")."""
+    payload = load_agent_config(workspace_root).get(section, {})
+    payload = payload if isinstance(payload, dict) else {}
+    prefix = f"AVMAX_{section.upper()}"
+    root = Path(workspace_root).resolve()
+
+    def workflow_path(key: str) -> str:
+        value = config_value(section, key, [f"{prefix}_{key.upper()}"], "", workspace_root)
+        if not value:
+            return ""
+        path = Path(value).expanduser()
+        return str(path if path.is_absolute() else root / path)
+
+    options: dict[str, Any] = {
+        "workflow": workflow_path("workflow"),
+        "base_url": config_value(section, "base_url", [f"{prefix}_BASE_URL"], "", workspace_root),
+        "api_key": config_value(section, "api_key", [f"{prefix}_API_KEY"], "", workspace_root),
+    }
+    if section == "image":
+        options["reference_workflow"] = workflow_path("reference_workflow")
+    for key in ("width", "height", "timeout_seconds"):
+        if isinstance(payload.get(key), (int, float)) and not isinstance(payload.get(key), bool):
+            options[key] = payload[key]
+    if isinstance(payload.get("negative_prompt"), str):
+        options["negative_prompt"] = payload["negative_prompt"]
+    if isinstance(payload.get("params"), dict):
+        options["params"] = payload["params"]
+    return options
