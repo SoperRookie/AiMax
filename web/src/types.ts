@@ -64,6 +64,7 @@ export type Task = {
 export type AgentEvent = {
   type?: string;
   seq?: number;
+  at?: number;
   sessionId?: string;
   tasks?: Task[];
   turn_id?: string;

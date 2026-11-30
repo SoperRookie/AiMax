@@ -60,8 +60,8 @@ if (Test-Url "http://${webHost}:${webPort}/api/health") {
     exit 0
 }
 
-# 选择“大脑”：由谁来写故事、剧本和分镜。选本机的智能体命令行时，用的是它自己的账号和模型；
-# 看图挑参考图的步骤这些命令行做不了，仍然交给 agent.local.yaml 里配置的模型（Ollama）。
+# 选择“大脑”：由谁来对话、写故事剧本分镜、以及渲染时看图挑参考图。
+# 选本机的智能体命令行时，用的是它自己的账号和模型。
 $brains = @(
     @{ Key = 'ollama';   Label = '本地 Ollama（按 configs\agent.local.yaml）'; Commands = @() },
     @{ Key = 'claude';   Label = 'Claude Code';      Commands = @('claude') },
@@ -85,7 +85,7 @@ if ($Brain -eq 'ask') {
         $Brain = 'ollama'
     } else {
         Write-Host ''
-        Write-Host '由谁来写故事、剧本和分镜？'
+        Write-Host '由谁来当大脑（对话、规划、看图）？'
         for ($i = 0; $i -lt $brains.Count; $i++) {
             $mark = if (Test-Brain $brains[$i]) { '' } else { '  [未安装]' }
             Write-Host ("  {0}. {1}{2}" -f ($i + 1), $brains[$i].Label, $mark)
@@ -121,9 +121,10 @@ if ($Brain -eq 'ollama') {
 }
 Write-Host "大脑：$($chosen.Label)" -ForegroundColor Cyan
 
-# Ollama 没运行就在后台拉起来。它不随本脚本退出，要停止请在任务管理器里结束 ollama。
+# 只有选本地 Ollama 当大脑时才需要它：没运行就在后台拉起来。它不随本脚本退出，要停止请在任务管理器里结束 ollama。
+# 选了命令行当大脑后，对话、规划和看图都交给命令行，不再用 Ollama（小说转视频的向量检索除外）。
 $ollamaUrl = 'http://127.0.0.1:11434/api/tags'
-if (-not (Test-Url $ollamaUrl)) {
+if ($Brain -eq 'ollama' -and -not (Test-Url $ollamaUrl)) {
     if (Get-Command ollama -ErrorAction SilentlyContinue) {
         Write-Host '正在后台启动 Ollama...'
         Start-Process -FilePath 'ollama' -ArgumentList 'serve' -WindowStyle Hidden

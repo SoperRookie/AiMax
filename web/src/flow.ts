@@ -47,7 +47,7 @@ const STEP_LABELS: Record<FlowStepKey, string> = {
   project: 'Create project',
   mode: 'Choose mode',
   create: 'Create with the agent',
-  design: 'Character design',
+  design: 'Design',
   storyboard: 'Storyboard planning',
   video: 'Video generation',
 };
@@ -57,7 +57,8 @@ export function flowSteps(input: {hasProject: boolean; mode: string; hasConversa
   const has = (pattern: RegExp) => paths.some((path) => pattern.test(path));
   const video = has(/(^|\/)final_video\.mp4$/) || has(/^novel2video\/.*\.mp4$/);
   const storyboard = video || (has(/(^|\/)storyboard\.json$/) && has(/(^|\/)shot_description\.json$/)) || has(/^novel2video\/.*(storyboard|shot).*\.json$/);
-  const design = storyboard || has(/(^|\/)characters\.json$/) || has(/character_portraits/);
+  // Design is characters plus the scene's environment; projects planned before environment design existed count by their storyboard.
+  const design = storyboard || (has(/(^|\/)characters\.json$/) && has(/(^|\/)environment_design\.json$/)) || has(/character_portraits/);
   const create = design || has(/(^|\/)(story\.txt|script\.(json|txt))$/) || has(/^novel2video\//);
   const mode = create || Boolean(input.mode);
   const done: Record<FlowStepKey, boolean> = {project: input.hasProject, mode: input.hasProject && mode, create, design, storyboard, video};
@@ -96,4 +97,70 @@ export function nextAction(steps: FlowStep[], mode: string, hasConversation = fa
 export function durationSummary(seconds: number): {shots: number; renderMinutes: number} {
   const shots = seconds > 0 ? Math.ceil(seconds / SECONDS_PER_SHOT) : 0;
   return {shots, renderMinutes: shots * RENDER_MINUTES_PER_SHOT};
+}
+
+// -- stage details -------------------------------------------------------------
+
+export type StageItem = {label: string; done: boolean; count?: number; total?: number};
+
+/** What a step consists of and how far each part has got, read off the artifact paths. */
+export function stageItems(step: FlowStepKey, artifactPaths: string[]): StageItem[] {
+  const count = (pattern: RegExp) => artifactPaths.filter((path) => pattern.test(path)).length;
+  const scenes = Math.max(1, new Set(artifactPaths.map((path) => path.match(/^(.*scene_\d+)\//)?.[1]).filter(Boolean)).size);
+  const shots = count(/(^|\/)shots\/\d+\/shot_description\.json$/);
+  const item = (label: string, have: number, total?: number): StageItem => ({
+    label,
+    done: total === undefined ? have > 0 : total > 0 && have >= total,
+    ...(total === undefined ? (have > 1 ? {count: have} : {}) : {count: have, total}),
+  });
+  switch (step) {
+    case 'create':
+      return [item('Story', count(/(^|\/)story\.txt$/)), item('Script', count(/(^|\/)script\.(json|txt)$/))];
+    case 'design':
+      return [
+        item('Characters', count(/(^|\/)characters\.json$/)),
+        item('Scene, lighting and atmosphere', count(/(^|\/)environment_design\.json$/), scenes),
+        item('Dialogue by shot and character', count(/(^|\/)dialogue\.json$/), scenes),
+      ];
+    case 'storyboard':
+      return [
+        item('Storyboard', count(/(^|\/)storyboard\.json$/), scenes),
+        item('Shot descriptions', shots),
+        item('Camera plan', count(/(^|\/)camera_tree\.json$/), scenes),
+      ];
+    case 'video':
+      return [
+        item('Character portraits', count(/character_portraits\/.+\.(png|jpe?g|webp)$/i)),
+        item('Keyframes', count(/(^|\/)shots\/\d+\/first_frame\.(png|jpe?g|webp)$/i), shots),
+        item('Video clips', count(/(^|\/)shots\/\d+\/video\.mp4$/), shots),
+        item('Final video', count(/(^|\/)final_video\.mp4$/)),
+      ];
+    default:
+      return [];
+  }
+}
+
+/** Which step a progress report from the agent's tools belongs to. */
+export function stepOfProgress(tool: string, stage: string): FlowStepKey {
+  if (/render/i.test(tool)) return 'video';
+  if (/storyboard|shot|camera|dialogue/i.test(stage)) return 'storyboard';
+  if (/character|environment/i.test(stage)) return 'design';
+  return 'create';
+}
+
+export type ProgressEntry = {at: number; step: FlowStepKey; tool: string; stage: string; message: string; failed?: boolean};
+
+/** The log line for an agent event, or null when the event says nothing about progress. */
+export function progressEntry(event: {type?: string; at?: number; tool?: {name?: string; requested_name?: string}; progress?: {stage?: string; message?: string}; tool_result?: {name?: string; ok?: boolean; content?: string}}): ProgressEntry | null {
+  const at = event.at ?? Date.now();
+  if (event.type === 'tool_progress') {
+    const tool = event.tool?.name || event.tool?.requested_name || '';
+    const stage = event.progress?.stage || '';
+    return {at, step: stepOfProgress(tool, stage), tool, stage, message: event.progress?.message || stage, failed: /fail/i.test(stage)};
+  }
+  if (event.type === 'tool_result' && event.tool_result?.ok === false) {
+    const tool = event.tool_result.name || '';
+    return {at, step: stepOfProgress(tool, ''), tool, stage: 'failed', message: String(event.tool_result.content || 'Failed').replace(/\s+/g, ' ').slice(0, 300), failed: true};
+  }
+  return null;
 }

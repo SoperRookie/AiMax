@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from interfaces import Camera, ShotBriefDescription, ShotDescription
+from interfaces.environment_design import EnvironmentDesign
 from pipelines.script2video_pipeline import Script2VideoPipeline, _group_shots_into_cameras
 
 
@@ -40,8 +41,12 @@ class Script2VideoPipelineGuardTests(unittest.IsolatedAsyncioTestCase):
             async def decompose_visual_descriptions(shot_brief_descriptions, characters, quiet=False):
                 return [{"idx": 0, "is_last": True, "cam_idx": 3, "visual_desc": "wide shot", "variation_type": "small", "variation_reason": "simple", "ff_desc": "start", "ff_vis_char_idxs": [], "lf_desc": "end", "lf_vis_char_idxs": [], "motion_desc": "walk", "audio_desc": "waves"}]
 
+            async def design_environment(script, style="", user_requirement="", quiet=False):
+                return EnvironmentDesign(location="beach", time_and_weather="dusk", lighting="low sun", color_palette="orange", atmosphere="calm")
+
             pipeline.design_storyboard = design_storyboard
             pipeline.decompose_visual_descriptions = decompose_visual_descriptions
+            pipeline.design_environment = design_environment
             events = []
             result = await pipeline.plan_text_artifacts(
                 "script",

@@ -22,6 +22,7 @@ from pipelines.novel2movie_pipeline import Novel2MoviePipeline
 from pipelines.idea2video_pipeline import Idea2VideoPipeline
 from pipelines.script2video_pipeline import Script2VideoPipeline
 from tools.image_enhancer import EnhancedImageGenerator
+from tools.comfyui_client import DEFAULT_COMFYUI_BASE_URL
 from tools.image_generator_comfyui import ImageGeneratorComfyUI
 from tools.image_generator_nanobanana_yunwu_api import ImageGeneratorNanobananaYunwuAPI
 from tools.image_generator_openrouter_api import ImageGeneratorOpenRouterAPI
@@ -32,6 +33,7 @@ from tools.video_generator_veo_yunwu_api import VideoGeneratorVeoYunwuAPI
 
 from .cli_chat_model import CliChatModel
 from .generation_settings import load_generation_settings, video_params, with_length_requirement
+from .gpu_turns import GpuTurns, TurnTakingChatModel
 from .config import api_provider_from_base_url, comfyui_options, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, image_provider, llm_api_key, llm_base_url, llm_cli_command, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
 from .models import ToolResult
 from .config import image_num_candidates
@@ -371,10 +373,12 @@ class AiMaxAdapters:
         self.session_index.update_stage(session_id, "rendering", "Rendering video artifacts")
         _write_render_status(working_dir, status="rendering", payload={"session_id": session_id, "render_started": True, "render_completed": False})
         try:
-            chat_model = _build_chat_model()
+            # A render alternates between the text model and ComfyUI; on one GPU they must take turns.
+            turns = _gpu_turns()
+            chat_model = _with_gpu_turns(_build_chat_model(), turns)
             settings = load_generation_settings(working_dir)
-            image_generator = _build_image_generator(enhance=settings["enhance_images"])
-            video_generator = _build_video_generator(settings)
+            image_generator = _build_image_generator(enhance=settings["enhance_images"], turns=turns)
+            video_generator = _build_video_generator(settings, turns)
             num_image_candidates = image_num_candidates(self.workspace_root)
             if runtime:
                 runtime.emit_progress("Starting video render", stage="rendering", metadata={"session_id": session_id})
@@ -602,9 +606,8 @@ def _pipeline_progress(runtime: ToolRuntimeContext | None, session_id: str, *, s
 def _build_chat_model() -> Any:
     command = llm_cli_command()
     if command:
-        # The CLI cannot see images, so image-bearing calls go to the API model when one is configured.
-        fallback = _build_api_chat_model() if llm_api_key() else None
-        return CliChatModel(command=command, timeout_seconds=_llm_request_timeout_seconds(), vision_fallback=fallback)
+        # A CLI brain does all of the text work, images included; the API model is not used at all.
+        return CliChatModel(command=command, timeout_seconds=_llm_request_timeout_seconds())
     return _build_api_chat_model()
 
 
@@ -623,35 +626,26 @@ def _build_api_chat_model() -> Any:
     )
 
 
-async def _release_local_llm_memory() -> None:
-    """Ask a local Ollama to unload its models so ComfyUI gets the GPU to itself.
-
-    Both keep their models in GPU memory between calls. Left alone on one card they
-    push each other into system memory, and a three-minute video job runs for half an
-    hour. Ollama reloads on its next request, which costs a few seconds.
-    """
-    import aiohttp
-
-    base_url = llm_base_url().strip().rstrip("/")
-    root = base_url[:-3] if base_url.endswith("/v1") else base_url
-    if not any(host in root for host in ("//127.0.0.1", "//localhost", "//[::1]")):
-        return
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
-            async with session.get(f"{root}/api/ps") as response:
-                if response.status != 200:
-                    return  # a local server, but not Ollama
-                loaded = (await response.json(content_type=None)).get("models") or []
-            for model in loaded:
-                async with session.post(f"{root}/api/generate", json={"model": model.get("name"), "keep_alive": 0}) as response:
-                    await response.read()
-    except Exception:
-        logging.debug("Could not ask the local LLM server to release GPU memory", exc_info=True)
+def _gpu_turns() -> GpuTurns | None:
+    """Turn-taking between a local LLM server and a local ComfyUI, when the render uses both."""
+    comfyui_urls = [comfyui_options(section)["base_url"] or DEFAULT_COMFYUI_BASE_URL for section, provider in (("image", image_provider()), ("video", video_provider())) if provider == "comfyui"]
+    # Also with a CLI brain: a local model left loaded by earlier work must still step aside for ComfyUI.
+    if not comfyui_urls or not llm_api_key():
+        return None
+    return GpuTurns.between(llm_base_url(), comfyui_urls[0])
 
 
-def _comfyui_generator(cls: Any, section: str, settings: dict[str, Any] | None = None) -> Any:
+def _with_gpu_turns(chat_model: Any, turns: GpuTurns | None) -> Any:
+    """Make the model's local calls wait for their turn on the GPU."""
+    if turns is None or isinstance(chat_model, CliChatModel):
+        return chat_model
+    return TurnTakingChatModel(inner=chat_model, turns=turns)
+
+
+def _comfyui_generator(cls: Any, section: str, settings: dict[str, Any] | None = None, turns: GpuTurns | None = None) -> Any:
     options = comfyui_options(section)
-    options["before_job"] = _release_local_llm_memory
+    if turns is not None:
+        options["job_guard"] = turns.comfyui_job
     if settings and section == "video":
         params = dict(options.get("params") or {})
         params.update(video_params(settings, float(params.get("fps", 16))))
@@ -683,16 +677,16 @@ async def _add_voice_track(settings: dict[str, Any], final_video: Any, runtime: 
     return {"voice_lines": voiced["lines"]}
 
 
-def _build_image_generator(enhance: bool = False) -> Any:
-    generator = _build_plain_image_generator()
+def _build_image_generator(enhance: bool = False, turns: GpuTurns | None = None) -> Any:
+    generator = _build_plain_image_generator(turns)
     if enhance or os.environ.get("AIMAX_IMAGE_ENHANCE", "").strip().lower() in {"1", "true", "yes", "on"}:
         return EnhancedImageGenerator(generator)
     return generator
 
 
-def _build_plain_image_generator() -> ImageGeneratorNanobananaYunwuAPI | ImageGeneratorOpenRouterAPI | ImageGeneratorComfyUI:
+def _build_plain_image_generator(turns: GpuTurns | None = None) -> ImageGeneratorNanobananaYunwuAPI | ImageGeneratorOpenRouterAPI | ImageGeneratorComfyUI:
     if image_provider() == "comfyui":
-        return _comfyui_generator(ImageGeneratorComfyUI, "image")
+        return _comfyui_generator(ImageGeneratorComfyUI, "image", turns=turns)
     api_key = image_api_key()
     if not api_key:
         raise RuntimeError("AIMAX_IMAGE_API_KEY, AIMAX_LLM_API_KEY, or configs/agent.local.yaml image/llm api_key is required for image generation")
@@ -703,10 +697,10 @@ def _build_plain_image_generator() -> ImageGeneratorNanobananaYunwuAPI | ImageGe
     return ImageGeneratorNanobananaYunwuAPI(api_key=api_key, model=model, base_url=base_url)
 
 
-def _build_video_generator(settings: dict[str, Any] | None = None) -> VideoGeneratorVeoYunwuAPI | VideoGeneratorOpenRouterAPI | VideoGeneratorComfyUI:
+def _build_video_generator(settings: dict[str, Any] | None = None, turns: GpuTurns | None = None) -> VideoGeneratorVeoYunwuAPI | VideoGeneratorOpenRouterAPI | VideoGeneratorComfyUI:
     provider = video_provider()
     if provider == "comfyui":
-        return _comfyui_generator(VideoGeneratorComfyUI, "video", settings)
+        return _comfyui_generator(VideoGeneratorComfyUI, "video", settings, turns)
     api_key = video_api_key()
     if not api_key:
         raise RuntimeError("AIMAX_VIDEO_API_KEY, AIMAX_LLM_API_KEY, or configs/agent.local.yaml video/llm api_key is required for video generation")

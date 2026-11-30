@@ -24,11 +24,11 @@ export function createAgentPool({repoRoot, agentCommand, agentEntry, send, onSes
   let tasksTimer = null;
 
   function emit(event) {
-    send({...event, seq: ++eventSeq});
+    send({...event, seq: ++eventSeq, at: Date.now()});
   }
 
   function broadcast(event, agent) {
-    const tagged = {...event, seq: ++eventSeq, sessionId: agent.sessionId};
+    const tagged = {...event, seq: ++eventSeq, at: Date.now(), sessionId: agent.sessionId};
     const {turn} = agent;
     if (turn.state === 'running' && !UNBUFFERED.has(tagged.type)) {
       const last = turn.events[turn.events.length - 1];

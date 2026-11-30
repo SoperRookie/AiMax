@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .config import llm_api_key
+from .cli_agent_llm import CliAgentLLM
+from .config import llm_api_key, llm_cli_command
 from .llm import OpenAICompatibleLLM
 from .loop import AgentLoop
 from .mcp_jobs import MCPJobs, PIPELINES
@@ -85,7 +86,8 @@ def _artifact_tools(jobs: MCPJobs, session_id: str) -> ToolRegistry:
 
 async def run_agent_turn(jobs: MCPJobs, state: dict[str, Any], request: dict[str, Any]) -> None:
     api_key = llm_api_key(jobs.workspace)
-    if not api_key:
+    command = llm_cli_command(jobs.workspace)
+    if not api_key and not command:
         state.update(status="failed", error="llm_not_configured")
         jobs.write(state)
         return
@@ -94,7 +96,7 @@ async def run_agent_turn(jobs: MCPJobs, state: dict[str, Any], request: dict[str
     jobs.write(state)
     session = _ProjectSessionIndex(jobs.workspace, session_id)
     registry = _artifact_tools(jobs, session_id)
-    llm = OpenAICompatibleLLM(api_key=api_key)
+    llm = CliAgentLLM(command) if command else OpenAICompatibleLLM(api_key=api_key)
     loop = AgentLoop(session, _DelegatedPrompt(jobs.workspace / "prompts", session, registry), registry, ToolExecutor(registry, session), llm)
     failed = False
     answer = ""

@@ -33,11 +33,11 @@ class VideoGeneratorComfyUI:
         negative_prompt: str = "",
         params: dict[str, Any] | None = None,
         timeout_seconds: float = 3600.0,
-        before_job: Any = None,
+        job_guard: Any = None,
         rate_limiter: RateLimiter | None = None,
     ) -> None:
         self.workflow = load_workflow(workflow)
-        self.client = ComfyUIClient(base_url=base_url, api_key=api_key, timeout_seconds=timeout_seconds, before_job=before_job)
+        self.client = ComfyUIClient(base_url=base_url, api_key=api_key, timeout_seconds=timeout_seconds, job_guard=job_guard)
         self.width = width
         self.height = height
         self.negative_prompt = negative_prompt

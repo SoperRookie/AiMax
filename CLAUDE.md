@@ -93,11 +93,13 @@ npm test           # vitest
 
 两个前端都不包含工作流逻辑。它们都以子进程方式启动 `main_agent.py --jsonl --stdin-repl`，把用户输入写入其 stdin，并渲染 stdout 输出的 JSONL 事件流。因此，管线代码往 stdout 打印的任何内容都会破坏这个协议——适配器会重定向管线输出（`_suppress_pipeline_output`），改用进度回调上报。`AIMAX_AGENT_COMMAND`、`AIMAX_PYTHON_CMD`、`AIMAX_UV_CMD`、`AIMAX_AGENT_ENTRY` 和 `AIMAX_WORKSPACE_ROOT` 控制子进程的启动方式。
 
-Web 界面在对话之上加了一条流程引导（`web/src/flow.ts`）：创建项目 → 选择模式 → 对话创作 → 角色设计 → 分镜规划 → 视频生成。各步的状态只根据磁盘上的产物判断，“下一步”按钮只是把一句话填进输入框，仍由用户发送、由智能体执行。新建项目时选的模式和生成设置（视频时长、图像增强、语音合成）存在 `.working_dir/<session_id>/.generation_settings.json`，由适配器读取（`agent_runtime/generation_settings.py`）：时长在规划时变成镜头数要求、在渲染时变成每个镜头的帧数，图像增强是 `tools/image_enhancer.py` 的二次细化，语音合成是 `utils/voiceover.py`（目前只有 Windows 自带语音）。因此这些设置对终端界面和 MCP 发起的规划、渲染同样生效。
+Web 界面在对话之上加了一条流程引导（`web/src/flow.ts`）：创建项目 → 选择模式 → 对话创作 → 角色设计 → 分镜规划 → 视频生成。各步的状态只根据磁盘上的产物判断，“下一步”按钮只是把一句话填进输入框，仍由用户发送、由智能体执行。点开某一步可以看到它由哪些部分组成、各完成了多少，以及当前任务在这一步的运行记录。“设计”一步包括角色、环境设计（`environment_design.json`：场景、时间天气、光线、色调、氛围、道具、环境音，由 `agents/environment_designer.py` 生成，分镜按它来画）和台词表（`dialogue.json`，由 `utils/dialogue.py` 从各镜头的音频描述里整理出来）。新建项目时选的模式和生成设置（视频时长、图像增强、语音合成）存在 `.working_dir/<session_id>/.generation_settings.json`，由适配器读取（`agent_runtime/generation_settings.py`）：时长在规划时变成镜头数要求、在渲染时变成每个镜头的帧数，图像增强是 `tools/image_enhancer.py` 的二次细化，语音合成是 `utils/voiceover.py`（目前只有 Windows 自带语音）。因此这些设置对终端界面和 MCP 发起的规划、渲染同样生效。
 
 Web 服务为每个项目各起一个智能体进程（`web/agents.mjs`），切换项目时原项目在后台继续运行。每个进程用环境变量 `AIMAX_PIN_SESSION` 钉在自己的会话上（`session_index.pin_process_session`），不受共享的 `active_session_id` 影响；多个智能体共用一个工作区时必须这样做。发给项目的一条消息是一个任务，同时运行的任务数受 `AIMAX_WEB_MAX_RUNNING`（默认 2）限制，超出的排队。服务端缓存每个进行中任务的事件，页面刷新或晚打开时据此恢复进度；被中途停掉的任务记在 `.aimax/logs/interrupted_turns.jsonl`，因为智能体自己的历史只在一轮结束时才写。
 
-规划用的文本模型可以换成本机的智能体命令行（`llm.cli` 或环境变量 `AIMAX_LLM_CLI`，见 `agent_runtime/cli_chat_model.py`）；它只替换管线里的规划模型，对话智能体需要工具调用，仍然走 `llm` 的接口配置。
+文本模型可以换成本机的智能体命令行（`llm.cli` 或环境变量 `AIMAX_LLM_CLI`）。设置后所有需要文本模型的地方都走命令行，不再调用 `llm` 的接口：管线里的规划和看图步骤用 `agent_runtime/cli_chat_model.py`（图片存成文件交给命令行自己读），对话智能体用 `agent_runtime/cli_agent_llm.py`（把对话和工具清单写进提示词，命令行用约定的 JSON 回复来发起工具调用）。
+
+本机同时跑 Ollama 和 ComfyUI 时两者会抢显存，渲染会慢几十倍。`agent_runtime/gpu_turns.py` 让它们轮流使用显卡：同一时刻只有一方工作，换手时让另一方卸载模型。渲染相关的改动不要绕开它。
 
 `main_mcp.py` 通过 stdio 提供 `aimax_plan`、`aimax_render`、`aimax_status`、`aimax_agent`（见 `agent_runtime/mcp_server.py`）。实际工作在一个分离的工作进程中运行（`main_mcp.py --worker <job_id>`，见 `agent_runtime/mcp_jobs.py`），客户端断开后仍会继续；每个工作区同一时间只能有一个任务。`integrations/aimax/` 存放 Codex / Claude Code 的插件清单。
 

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {durationSummary, flowSteps, nextAction} from './flow';
+import {durationSummary, flowSteps, nextAction, progressEntry, stageItems, stepOfProgress} from './flow';
 
 const statuses = (input: Parameters<typeof flowSteps>[0]) => flowSteps(input).map((step) => `${step.key}:${step.status}`).join(' ');
 
@@ -20,7 +20,9 @@ describe('flowSteps', () => {
     const story = ['idea2video/story.txt', 'idea2video/script.json'];
     expect(statuses({hasProject: true, mode: 'idea2video', hasConversation: true, artifactPaths: story}))
       .toBe('project:done mode:done create:done design:current storyboard:todo video:todo');
-    const characters = [...story, 'idea2video/characters.json'];
+    expect(statuses({hasProject: true, mode: 'idea2video', hasConversation: true, artifactPaths: [...story, 'idea2video/characters.json']}))
+      .toBe('project:done mode:done create:done design:current storyboard:todo video:todo');
+    const characters = [...story, 'idea2video/characters.json', 'idea2video/scene_0/environment_design.json'];
     expect(statuses({hasProject: true, mode: 'idea2video', hasConversation: true, artifactPaths: characters}))
       .toBe('project:done mode:done create:done design:done storyboard:current video:todo');
     const planned = [...characters, 'idea2video/scene_0/storyboard.json', 'idea2video/scene_0/shots/0/shot_description.json'];
@@ -59,5 +61,57 @@ describe('resuming', () => {
     const steps = flowSteps({hasProject: true, mode: 'idea2video', hasConversation: true, artifactPaths: []});
     expect(nextAction(steps, 'idea2video', false)?.label).toBe('Start creating');
     expect(nextAction(steps, 'idea2video', true)?.label).toBe('Continue creating');
+  });
+});
+
+describe('stage details', () => {
+  const paths = [
+    'idea2video/story.txt',
+    'idea2video/script.json',
+    'idea2video/characters.json',
+    'idea2video/scene_0/environment_design.json',
+    'idea2video/scene_0/dialogue.json',
+    'idea2video/scene_0/storyboard.json',
+    'idea2video/scene_0/camera_tree.json',
+    'idea2video/scene_0/shots/0/shot_description.json',
+    'idea2video/scene_0/shots/1/shot_description.json',
+    'idea2video/scene_0/shots/0/first_frame.png',
+    'idea2video/scene_0/shots/0/video.mp4',
+    'idea2video/scene_1/storyboard.json',
+    'idea2video/character_portraits/0_Fox/front.png',
+  ];
+
+  it('lists what each step consists of and how far it got', () => {
+    expect(stageItems('design', paths)).toEqual([
+      {label: 'Characters', done: true},
+      {label: 'Scene, lighting and atmosphere', done: false, count: 1, total: 2},
+      {label: 'Dialogue by shot and character', done: false, count: 1, total: 2},
+    ]);
+    expect(stageItems('video', paths)).toEqual([
+      {label: 'Character portraits', done: true},
+      {label: 'Keyframes', done: false, count: 1, total: 2},
+      {label: 'Video clips', done: false, count: 1, total: 2},
+      {label: 'Final video', done: false},
+    ]);
+    expect(stageItems('storyboard', []).map((item) => item.done)).toEqual([false, false, false]);
+    expect(stageItems('project', paths)).toEqual([]);
+  });
+
+  it('files progress reports under the step they belong to', () => {
+    expect(stepOfProgress('aimax_narrative_planning', 'develop_story')).toBe('create');
+    expect(stepOfProgress('aimax_narrative_planning', 'extract_characters')).toBe('design');
+    expect(stepOfProgress('aimax_narrative_planning', 'design_environment')).toBe('design');
+    expect(stepOfProgress('aimax_narrative_planning', 'plan_dialogue')).toBe('storyboard');
+    expect(stepOfProgress('aimax_narrative_planning', 'decompose_shots')).toBe('storyboard');
+    expect(stepOfProgress('aimax_render_video', 'character_portraits_start')).toBe('video');
+  });
+
+  it('turns agent events into log lines', () => {
+    expect(progressEntry({type: 'tool_progress', at: 5, tool: {name: 'aimax_render_video'}, progress: {stage: 'video_clip_done', message: 'Generated video clip for shot 1'}}))
+      .toEqual({at: 5, step: 'video', tool: 'aimax_render_video', stage: 'video_clip_done', message: 'Generated video clip for shot 1', failed: false});
+    expect(progressEntry({type: 'tool_result', at: 6, tool_result: {name: 'aimax_render_video', ok: false, content: 'ComfyUI  is\nbusy'}}))
+      .toMatchObject({step: 'video', failed: true, message: 'ComfyUI is busy'});
+    expect(progressEntry({type: 'token'})).toBeNull();
+    expect(progressEntry({type: 'tool_result', tool_result: {name: 'x', ok: true}})).toBeNull();
   });
 });

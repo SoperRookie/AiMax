@@ -1,22 +1,28 @@
 import {useEffect} from 'react';
-import {ArrowRight, BookOpen, Check, Lightbulb, ScrollText, SlidersHorizontal} from 'lucide-react';
+import {ArrowRight, BookOpen, Check, ChevronDown, CircleDashed, Lightbulb, LoaderCircle, ScrollText, SlidersHorizontal} from 'lucide-react';
 import {
   DURATION_PRESETS,
   MAX_DURATION_SECONDS,
   MODES,
   SECONDS_PER_SHOT,
   durationSummary,
+  stageItems,
   type FlowStep,
+  type FlowStepKey,
   type GenerationSettings,
+  type ProgressEntry,
   type Mode,
 } from './flow';
-import {t} from './i18n';
+import {t, tl} from './i18n';
 
 const MODE_ICONS: Record<Mode, typeof Lightbulb> = {idea2video: Lightbulb, script2video: ScrollText, novel2video: BookOpen};
 
-export function FlowStepper({steps, action, onAction, onOpenSettings}: {
+export function FlowStepper({steps, openStep, runningStep, action, onToggleStep, onAction, onOpenSettings}: {
   steps: FlowStep[];
+  openStep: FlowStepKey | null;
+  runningStep: FlowStepKey | null;
   action: {label: string; prompt: string} | null;
+  onToggleStep: (step: FlowStepKey) => void;
   onAction: (prompt: string) => void;
   onOpenSettings: () => void;
 }) {
@@ -25,9 +31,20 @@ export function FlowStepper({steps, action, onAction, onOpenSettings}: {
     <nav className="flow-bar" aria-label={t('Project flow')}>
       <ol className="flow-steps">
         {steps.map((step, index) => (
-          <li key={step.key} className={`flow-step is-${step.status}`} aria-current={step.status === 'current' ? 'step' : undefined}>
-            <span className="flow-step-mark">{step.status === 'done' ? <Check size={12} /> : index + 1}</span>
-            <span className="flow-step-label">{t(step.label)}</span>
+          <li key={step.key} className={`flow-step is-${step.status} ${runningStep === step.key ? 'is-running' : ''}`} aria-current={step.status === 'current' ? 'step' : undefined}>
+            <button
+              type="button"
+              className={openStep === step.key ? 'is-open' : ''}
+              onClick={() => onToggleStep(step.key)}
+              aria-expanded={openStep === step.key}
+              title={t('Show what this step consists of')}
+            >
+              <span className="flow-step-mark">
+                {runningStep === step.key ? <LoaderCircle size={12} className="spin" /> : step.status === 'done' ? <Check size={12} /> : index + 1}
+              </span>
+              <span className="flow-step-label">{t(step.label)}</span>
+              <ChevronDown size={12} className="flow-step-caret" />
+            </button>
           </li>
         ))}
       </ol>
@@ -37,6 +54,55 @@ export function FlowStepper({steps, action, onAction, onOpenSettings}: {
         <button className="flow-action" onClick={() => onAction(t(action.prompt))}>{t(action.label)}<ArrowRight size={14} /></button>
       ) : null}
     </nav>
+  );
+}
+
+/** What one step is made of, how far each part has got, and the running record of the work on it. */
+export function StageDetail({step, artifactPaths, log, running, onOpenArtifacts}: {
+  step: FlowStep;
+  artifactPaths: string[];
+  log: ProgressEntry[];
+  running: boolean;
+  onOpenArtifacts: () => void;
+}) {
+  const items = stageItems(step.key, artifactPaths);
+  const entries = log.filter((entry) => entry.step === step.key);
+  const latest = entries[entries.length - 1];
+  return (
+    <section className="stage-detail" aria-label={t(step.label)}>
+      <header>
+        <strong>{t(step.label)}</strong>
+        <span className={`stage-detail-state is-${running ? 'running' : step.status}`}>
+          {running ? t('Running') : step.status === 'done' ? t('Done') : step.status === 'current' ? t('Up next') : t('Not started')}
+        </span>
+        {items.length > 0 && <button onClick={onOpenArtifacts}>{t('View artifacts')}</button>}
+      </header>
+      {items.length > 0 ? (
+        <ul className="stage-items">
+          {items.map((item) => (
+            <li key={item.label} className={item.done ? 'is-done' : ''}>
+              {item.done ? <Check size={13} /> : <CircleDashed size={13} />}
+              <span>{t(item.label)}</span>
+              {item.total !== undefined ? <em>{item.count} / {item.total}</em> : item.count ? <em>{item.count}</em> : null}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="stage-empty">{step.key === 'project' ? t('The project exists.') : t('Set in the generation settings.')}</p>
+      )}
+      {running && latest && <p className="stage-now"><LoaderCircle size={13} className="spin" />{tl(latest.message)}</p>}
+      {entries.length > 0 && (
+        <ol className="stage-log" aria-label={t('Activity')}>
+          {entries.slice(-60).map((entry, index) => (
+            <li key={`${entry.at}-${index}`} className={entry.failed ? 'is-failed' : ''}>
+              <time>{new Date(entry.at).toLocaleTimeString()}</time>
+              <span>{tl(entry.message)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {entries.length === 0 && items.length > 0 && <p className="stage-empty">{t('Nothing has run for this step in the current task.')}</p>}
+    </section>
   );
 }
 

@@ -64,13 +64,16 @@ def llm_api_key(workspace_root: str | Path = ".") -> str:
     return config_value("llm", "api_key", ["AIMAX_LLM_API_KEY", "AIMAX_API_KEY"], "", workspace_root)
 
 
-def llm_cli_command(workspace_root: str | Path = ".") -> list[str]:
-    """Command of the local agent CLI to use as the planning model, or [] to use the llm API settings.
+def llm_cli_command(workspace_root: str | Path = ".") -> Any:
+    """The local agent CLI to use as the text model (a ``CliCommand``), or [] to use the llm API settings.
+
+    When one is set it serves everything that needs a text model: the conversation,
+    planning, and the image-reading steps of a render.
 
     AIMAX_LLM_CLI (a preset name such as "claude") wins, then an explicit
     ``llm.command`` list, then the ``llm.cli`` preset name.
     """
-    from .cli_chat_model import preset_command
+    from .cli_chat_model import as_command, preset_command
 
     model = config_value("llm", "cli_model", ["AIMAX_LLM_CLI_MODEL"], "", workspace_root)
     if preset := os.environ.get("AIMAX_LLM_CLI", "").strip():
@@ -79,7 +82,7 @@ def llm_cli_command(workspace_root: str | Path = ".") -> list[str]:
     section = section if isinstance(section, dict) else {}
     command = section.get("command")
     if isinstance(command, list) and command and all(isinstance(item, str) for item in command):
-        return list(command)
+        return as_command(command)
     if isinstance(section.get("cli"), str) and section["cli"].strip():
         return preset_command(section["cli"], model)
     return []

@@ -15,7 +15,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-_SPEAKER = re.compile(r"\[Speaker\][^\[]*?:\s*[\"“‘'](.+?)[\"”’'](?=\s*(?:\[|$))", re.DOTALL)
+from utils.dialogue import parse_dialogue
+
 _CJK = re.compile(r"[㐀-鿿]")
 
 _SAPI_SCRIPT = r"""
@@ -40,7 +41,7 @@ class VoiceoverError(RuntimeError):
 
 def dialogue_lines(audio_desc: str) -> list[str]:
     """The spoken lines in a shot's audio description, in order."""
-    return [" ".join(match.split()) for match in _SPEAKER.findall(audio_desc or "") if match.strip()]
+    return [entry["line"] for entry in parse_dialogue(audio_desc)]
 
 
 def collect_shots(project_dir: Path) -> list[dict[str, Any]]:

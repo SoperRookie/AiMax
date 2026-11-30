@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from interfaces import Camera, CharacterInScene, ShotBriefDescription, ShotDescription
+from interfaces.environment_design import EnvironmentDesign
 from agent_runtime.session_index import SessionIndex
 from agent_runtime.aimax_adapters import AiMaxAdapters
 from agent_runtime.tools import ToolRuntimeContext
@@ -118,21 +119,43 @@ class Script2VideoPlanningProgressTests(unittest.IsolatedAsyncioTestCase):
             shot = ShotDescription(idx=0, is_last=True, cam_idx=0, visual_desc="cat jumps", variation_type="small", variation_reason="simple motion", ff_desc="cat starts", ff_vis_char_idxs=[0], lf_desc="cat lands", lf_vis_char_idxs=[0], motion_desc="cat jumps", audio_desc="wind")
             camera = [Camera(idx=0, active_shot_idxs=[0])]
 
-            async def design_storyboard(script, characters, user_requirement, quiet=False):
-                return storyboard
-
             async def decompose_visual_descriptions(shot_brief_descriptions, characters, quiet=False):
                 return [shot]
 
             async def construct_camera_tree(shot_descriptions, quiet=False):
                 return camera
 
+            seen = {}
+
+            async def design_storyboard(script, characters, user_requirement, quiet=False):
+                seen["requirement"] = user_requirement
+                return storyboard
+
+            async def design_environment(script, style="", user_requirement="", retry_timeout=150):
+                seen["environment_inputs"] = (script, style, user_requirement)
+                return EnvironmentDesign(location="pine forest clearing", time_and_weather="snowy night", lighting="warm lantern glow", color_palette="deep blue and amber", atmosphere="quiet and safe", key_props=["paper lantern"])
+
+            shot.audio_desc = '[Ambient Sound] Wind. [Speaker] Fox (softly): "Follow me home."'
             pipeline.design_storyboard = design_storyboard
             pipeline.decompose_visual_descriptions = decompose_visual_descriptions
             pipeline.construct_camera_tree = construct_camera_tree
+            pipeline.environment_designer = SimpleNamespace(design_environment=design_environment)
             events = []
-            await pipeline.plan_text_artifacts("script", "req", "style", characters=chars, progress=lambda stage, message, metadata=None: events.append(stage))
-            self.assertEqual(events, ["extract_characters", "design_storyboard", "decompose_shots", "construct_camera_tree"])
+            result = await pipeline.plan_text_artifacts("script", "req", "style", characters=chars, progress=lambda stage, message, metadata=None: events.append(stage))
+            self.assertEqual(events, ["extract_characters", "design_environment", "design_storyboard", "decompose_shots", "plan_dialogue", "construct_camera_tree"])
+            # The storyboard is asked to stay inside the designed environment.
+            self.assertEqual(seen["environment_inputs"], ("script", "style", "req"))
+            self.assertIn("req\nKeep every shot consistent with this environment design. Location: pine forest clearing.", seen["requirement"])
+            self.assertIn("Key props: paper lantern.", seen["requirement"])
+            saved = json.loads((Path(tmp) / "environment_design.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["atmosphere"], "quiet and safe")
+            dialogue = json.loads((Path(tmp) / "dialogue.json").read_text(encoding="utf-8"))
+            self.assertEqual(dialogue, [{"shot_idx": 0, "speaker": "Fox", "manner": "softly", "line": "Follow me home."}])
+            self.assertEqual(result["dialogue"], dialogue)
+
+            # A second run reuses the saved design instead of asking the model again.
+            pipeline.environment_designer = SimpleNamespace(design_environment=None)
+            await pipeline.plan_text_artifacts("script", "req", "style", characters=chars)
 
 
     async def test_idea_pipeline_quiet_suppresses_text_planning_prints(self):

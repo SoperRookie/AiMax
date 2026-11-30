@@ -39,8 +39,8 @@ import remarkGfm from 'remark-gfm';
 import {deleteSession, getAgentConfig, getAgentStatus, getArtifacts, getGenerationSettings, getHistory, getSessions, getTurn, saveAgentConfig, saveGenerationSettings, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
 import {ArtifactsView, StoryboardPanel} from './ArtifactViews';
 import {applyAgentEvent, appendLocalUser, composeAgentPrompt, createChatState, humanize} from './events';
-import {CONTINUE_PROMPT, DEFAULT_GENERATION_SETTINGS, RENDER_PROMPT, MODES, flowSteps, nextAction, type GenerationSettings} from './flow';
-import {FlowStepper, GenerationOptions, GenerationSettingsDialog, ModePicker} from './FlowViews';
+import {CONTINUE_PROMPT, DEFAULT_GENERATION_SETTINGS, RENDER_PROMPT, MODES, flowSteps, nextAction, progressEntry, type FlowStepKey, type GenerationSettings, type ProgressEntry} from './flow';
+import {FlowStepper, GenerationOptions, GenerationSettingsDialog, ModePicker, StageDetail} from './FlowViews';
 import {LANG_STORAGE_KEY, LANGUAGES, resolveLang, setLang as applyLang, t, tl, type Lang} from './i18n';
 import {matchingSlashCommands, shouldShowSlashCommands, type SlashCommandMatch} from './slashCommands';
 import {applyTheme, resolveTheme, THEME_STORAGE_KEY, type Theme} from './theme';
@@ -70,6 +70,9 @@ export default function App() {
   const [agentSessions, setAgentSessions] = useState<Set<string>>(() => new Set());
   const [tasks, setTasks] = useState<Task[]>([]);
   const [maxRunning, setMaxRunning] = useState(2);
+  // What the tools of the task on screen have reported so far, and which step's details are open.
+  const [progressLog, setProgressLog] = useState<ProgressEntry[]>([]);
+  const [openStep, setOpenStep] = useState<FlowStepKey | null | 'auto'>('auto');
   const selectedRef = useRef('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -142,7 +145,8 @@ export default function App() {
       return;
     }
     const payload = await getArtifacts(sessionId);
-    setArtifacts(payload.artifacts);
+    // A slow answer for a project the page has since left must not replace the current one's list.
+    if (sessionId === selectedRef.current) setArtifacts(payload.artifacts);
   }, []);
 
   useEffect(() => subscribeToEvents((event) => {
@@ -178,6 +182,9 @@ export default function App() {
       }
     }
     if (event.seq && event.seq <= appliedSeqRef.current) return;
+    const entry = progressEntry(event);
+    if (entry) setProgressLog((current) => [...current.slice(-400), entry]);
+    if (event.type === 'turn') setProgressLog([]);
     setChat((current) => applyAgentEvent(current, event));
   }, () => undefined), [refreshArtifacts, refreshSessions]);
 
@@ -190,6 +197,9 @@ export default function App() {
       for (const event of live.events) state = applyAgentEvent(state, event);
       state = {...state, busy: true};
     }
+    if (sessionId === selectedRef.current) {
+      setProgressLog(live ? live.events.map(progressEntry).filter((entry): entry is ProgressEntry => entry !== null) : []);
+    }
     if (live) appliedSeqRef.current = live.seq;
     return state;
   }, []);
@@ -201,13 +211,14 @@ export default function App() {
         const state = await refreshSessions();
         if (cancelled || !state.activeSessionId) return;
         setSelectedSessionId(state.activeSessionId);
+        selectedRef.current = state.activeSessionId;
         const [conversation, status] = await Promise.all([
           loadConversation(state.activeSessionId),
           getAgentStatus(),
           refreshArtifacts(state.activeSessionId),
         ]);
         if (!cancelled) {
-          setChat(conversation);
+          if (selectedRef.current === state.activeSessionId) setChat(conversation);
           setTasks(status.tasks);
           setMaxRunning(status.maxRunning);
           setAgentSessions(new Set(status.agents.map((agent) => agent.sessionId)));
@@ -246,6 +257,7 @@ export default function App() {
 
   useEffect(() => {
     setWorkspaceUploads([]);
+    setOpenStep('auto');
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, [selectedSessionId]);
 
@@ -272,6 +284,10 @@ export default function App() {
     }),
     [artifacts, chat.messages.length, generation.mode, selectedSessionId],
   );
+
+  const runningStep = chat.busy && progressLog.length > 0 ? progressLog[progressLog.length - 1].step : null;
+  // Left on automatic, the details follow whichever step is running.
+  const shownStep = openStep === 'auto' ? runningStep : openStep;
 
   function openGenerationDialog() {
     setGenerationDraft(generation);
@@ -309,11 +325,14 @@ export default function App() {
     }
     setLoadError('');
     setSelectedSessionId(sessionId);
+    selectedRef.current = sessionId;
     setMobileSidebarOpen(false);
     setChat(createChatState());
+    setArtifacts([]);
     try {
       await refreshArtifacts(sessionId);
-      setChat(await loadConversation(sessionId));
+      const conversation = await loadConversation(sessionId);
+      if (selectedRef.current === sessionId) setChat(conversation);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : String(error));
     }
@@ -533,9 +552,22 @@ export default function App() {
         {workspaceView === 'workspace' && (
           <FlowStepper
             steps={steps}
+            openStep={shownStep}
+            runningStep={runningStep}
+            onToggleStep={(step) => setOpenStep(shownStep === step ? null : step)}
             action={chat.busy ? null : nextAction(steps, generation.mode, chat.messages.length > 0)}
             onAction={fillDraft}
             onOpenSettings={selectedSessionId ? openGenerationDialog : openNewProjectDialog}
+          />
+        )}
+
+        {workspaceView === 'workspace' && shownStep && (
+          <StageDetail
+            step={steps.find((step) => step.key === shownStep) ?? steps[0]}
+            artifactPaths={artifacts.map((artifact) => artifact.path)}
+            log={progressLog}
+            running={runningStep === shownStep}
+            onOpenArtifacts={() => setWorkspaceView('artifacts')}
           />
         )}
 

@@ -12,6 +12,9 @@ from moviepy import VideoFileClip, concatenate_videoclips
 from PIL import Image
 from agents import *
 from agents.best_image_selector import BestImageSelector
+from agents.environment_designer import EnvironmentDesigner
+from interfaces.environment_design import EnvironmentDesign
+from utils.dialogue import dialogue_plan
 import yaml
 from interfaces import *
 from langchain.chat_models import init_chat_model
@@ -116,6 +119,7 @@ class Script2VideoPipeline:
         self.character_extractor = CharacterExtractor(chat_model=self.chat_model)
         self.character_portraits_generator = CharacterPortraitsGenerator(image_generator=self.image_generator)
         self.storyboard_artist = StoryboardArtist(chat_model=self.chat_model)
+        self.environment_designer = EnvironmentDesigner(chat_model=self.chat_model)
         self.camera_image_generator = CameraImageGenerator(chat_model=self.chat_model, image_generator=self.image_generator, video_generator=self.video_generator)
         self.reference_image_selector = ReferenceImageSelector(chat_model=self.chat_model)
 
@@ -158,11 +162,15 @@ class Script2VideoPipeline:
             for character in characters:
                 self.character_portrait_events[character.idx] = asyncio.Event()
 
+        _emit_text_plan_progress(progress, "design_environment", "Designing the scene's environment and atmosphere")
+        environment = await self.design_environment(script=script, style=style, user_requirement=user_requirement, quiet=quiet)
+
         _emit_text_plan_progress(progress, "design_storyboard", "Designing storyboard")
         storyboard = await self.design_storyboard(
             script=script,
             characters=characters,
-            user_requirement=user_requirement,
+            # Every shot is drawn inside the environment that was just designed.
+            user_requirement=f"{user_requirement}\nKeep every shot consistent with this environment design. {environment.brief()}".strip(),
             quiet=quiet,
         )
         _emit_text_plan_progress(progress, "decompose_shots", "Decomposing shot visual descriptions", {"shot_count": len(storyboard)})
@@ -171,6 +179,8 @@ class Script2VideoPipeline:
             characters=characters,
             quiet=quiet,
         )
+        dialogue = self.plan_dialogue(shot_descriptions)
+        _emit_text_plan_progress(progress, "plan_dialogue", "Collected the dialogue plan", {"line_count": len(dialogue)})
         camera_tree = None
         for attempt in range(2):
             try:
@@ -191,11 +201,37 @@ class Script2VideoPipeline:
         assert camera_tree is not None
         return {
             "characters": characters,
+            "environment": environment,
+            "dialogue": dialogue,
             "storyboard": storyboard,
             "shot_descriptions": shot_descriptions,
             "camera_tree": camera_tree,
         }
 
+
+    async def design_environment(self, script: str, style: str = "", user_requirement: str = "", quiet: bool = False) -> EnvironmentDesign:
+        """The scene's setting, lighting, palette and mood; written once and reused on later runs."""
+        path = os.path.join(self.working_dir, "environment_design.json")
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                return EnvironmentDesign.model_validate(json.load(f))
+        environment = await self.environment_designer.design_environment(
+            script=script,
+            style=style,
+            user_requirement=user_requirement,
+            retry_timeout=_planning_llm_timeout_seconds(150),
+        )
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(environment.model_dump(), f, ensure_ascii=False, indent=4)
+        _pipeline_print(quiet, f"✅ Designed the environment and saved to {path}.")
+        return environment
+
+    def plan_dialogue(self, shot_descriptions) -> list:
+        """Write every spoken line, by shot and speaker, to dialogue.json for review before rendering."""
+        dialogue = dialogue_plan(shot_descriptions)
+        with open(os.path.join(self.working_dir, "dialogue.json"), "w", encoding="utf-8") as f:
+            json.dump(dialogue, f, ensure_ascii=False, indent=4)
+        return dialogue
 
     @classmethod
     def init_from_config(cls, config_path: str):

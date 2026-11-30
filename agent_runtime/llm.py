@@ -40,6 +40,15 @@ class AssistantMessage:
     raw_message: dict[str, Any] = field(default_factory=dict)
 
 
+def default_agent_llm(workspace_root: str = ".") -> Any:
+    """The agent's model: a local agent CLI when one is configured, otherwise the chat-completions API."""
+    from .cli_agent_llm import CliAgentLLM
+    from .config import llm_cli_command
+
+    command = llm_cli_command(workspace_root)
+    return CliAgentLLM(command) if command else OpenAICompatibleLLM()
+
+
 class OpenAICompatibleLLM:
     def __init__(self, model: str | None = None, base_url: str | None = None, api_key: str | None = None) -> None:
         self.model = model or llm_model()

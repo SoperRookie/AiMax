@@ -174,14 +174,15 @@ class ComfyUIClient:
         api_key: str = "",
         timeout_seconds: float = 1800.0,
         poll_interval_seconds: float = 2.0,
-        before_job: Any = None,
+        job_guard: Any = None,
     ) -> None:
         self.base_url = (base_url or DEFAULT_COMFYUI_BASE_URL).rstrip("/")
         self.api_key = api_key
         self.timeout_seconds = timeout_seconds
         self.poll_interval_seconds = poll_interval_seconds
-        # Awaited before every job is queued; used to make other GPU users step aside.
-        self.before_job = before_job
+        # Returns an async context manager held for the whole of each job, queueing included;
+        # used to keep other GPU users out while ComfyUI works.
+        self.job_guard = job_guard
         self._object_info: dict[str, Any] = {}
 
     # -- HTTP -----------------------------------------------------------
@@ -265,8 +266,12 @@ class ComfyUIClient:
 
     async def run(self, workflow: dict[str, Any], extensions: tuple[str, ...], progress: Any = None) -> tuple[bytes, str]:
         """Queue *workflow*, wait for it, and return (bytes, extension) of its output."""
-        if self.before_job is not None:
-            await self.before_job()
+        if self.job_guard is None:
+            return await self._run(workflow, extensions, progress)
+        async with self.job_guard():
+            return await self._run(workflow, extensions, progress)
+
+    async def _run(self, workflow: dict[str, Any], extensions: tuple[str, ...], progress: Any = None) -> tuple[bytes, str]:
         status, payload = await self._request("POST", "/prompt", json={"prompt": workflow, "client_id": f"aimax-{random.getrandbits(32):08x}"})
         if status >= 400 or "prompt_id" not in payload:
             raise ComfyUIError(f"ComfyUI rejected the workflow (HTTP {status}): {_describe_submit_error(payload)}")

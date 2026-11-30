@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from .context_compactor import ContextCompactor, CompactionResult
-from .llm import OpenAICompatibleLLM
+from .llm import OpenAICompatibleLLM, default_agent_llm
 from .models import ToolCall, ToolResult, TurnControl
 from .prompts import PromptBuilder
 from .session_index import SessionIndex
@@ -183,5 +183,5 @@ def build_runtime(workspace_root: str | Path = ".", llm: Any | None = None, adap
     registry = build_builtin_registry(root, session_index, specs)
     executor = ToolExecutor(registry, session_index)
     prompt_builder = PromptBuilder(root / "prompts", session_index, registry)
-    resolved_llm = llm or OpenAICompatibleLLM()
+    resolved_llm = llm or default_agent_llm(str(root))
     return AgentLoop(session_index, prompt_builder, registry, executor, resolved_llm, ContextCompactor(resolved_llm))

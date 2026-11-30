@@ -15,9 +15,9 @@ llm:
   model: <YOUR_LLM_MODEL>         # 模型名，例如 gpt-4o；本地 Ollama 填 qwen3-vl:8b 这类名字
   base_url: <YOUR_LLM_BASE_URL>   # 接口地址，例如 https://openrouter.ai/api/v1；Ollama 为 http://127.0.0.1:11434/v1
   api_key: ''                     # 密钥；Ollama 不校验，随便填一个非空值即可
-  # 可选：让本机安装的智能体命令行来写故事、剧本和分镜，用的是它自己的账号和模型。
-  # 设置后规划阶段不再调用上面的接口；但看图的步骤（挑参考图、挑候选图）这些命令行做不了，
-  # 仍然走上面的接口。也可以用环境变量 AIMAX_LLM_CLI 临时指定（start.ps1 的启动菜单就是这么做的）。
+  # 可选：让本机安装的智能体命令行来当大脑，用的是它自己的账号和模型。
+  # 设置后对话、规划和看图（挑参考图、挑候选图）都交给它，不再调用上面的接口。
+  # 也可以用环境变量 AIMAX_LLM_CLI 临时指定（start.ps1 的启动菜单就是这么做的）。
   # cli: claude                   # claude / cursor / codex / hermes / openclaw
   # cli_model: ''                 # 传给该命令行的模型名，留空用它的默认模型
   # command: [my-cli, --print]    # 或者自己写命令；提示词默认从标准输入传入，

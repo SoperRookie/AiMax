@@ -43,11 +43,23 @@ const FIELD_LABELS: Record<string, string> = {
   shot_idx: 'Shot',
   scene_idx: 'Scene',
   camera_idx: 'Camera',
+  location: 'Location',
+  time_and_weather: 'Time and weather',
+  lighting: 'Lighting',
+  color_palette: 'Colour palette',
+  atmosphere: 'Atmosphere',
+  key_props: 'Key props',
+  ambient_sound: 'Ambient sound',
+  speaker: 'Speaker',
+  manner: 'Manner',
+  line: 'Line',
 };
 
 const FILE_TITLES: Record<string, string> = {
   'camera_tree.json': 'Camera plan',
   'characters.json': 'Characters',
+  'dialogue.json': 'Dialogue',
+  'environment_design.json': 'Environment design',
   'script.json': 'Script',
   'shot_description.json': 'Shot description',
   'storyboard.json': 'Storyboard',

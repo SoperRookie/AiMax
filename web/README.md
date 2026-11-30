@@ -39,6 +39,10 @@ A step bar above the conversation shows where a project stands: create project, 
 
 Creating a project asks for a name and one of the three modes, and offers the generation settings: target video length (a seconds slider with 1, 3, 5, 8 and 10 minute shortcuts; 10 minutes is the maximum), image enhancement and voice synthesis. They are stored per project in `.working_dir/<session_id>/.generation_settings.json` through `/api/generation-settings` and applied by the Python adapters when the agent plans or renders.
 
+## Stage details
+
+Each step of the bar opens a panel listing what the step consists of and how far each part has got (for example keyframes 3 / 12), plus the running record of the current task for that step. The design step covers characters, the environment design and the dialogue plan. Left alone, the panel follows whichever step is running.
+
 ## Background work and the task list
 
 Each project gets its own agent process (`agents.mjs`), pinned to its session with `AIMAX_PIN_SESSION`, so switching projects leaves the previous one working. A message sent to a project is a task: up to `AIMAX_WEB_MAX_RUNNING` (default 2) run at once and the rest queue, oldest first. The Tasks view lists what is running and what is waiting, with the current tool and progress, and can open, stop or cancel each one.
