@@ -10,6 +10,7 @@ from PIL import Image
 from agent_runtime import config as agent_config
 from agent_runtime.aimax_adapters import _build_image_generator, _build_video_generator
 from tools.comfyui_client import (
+    ComfyUIBusyError,
     ComfyUIClient,
     ComfyUIError,
     fill_placeholders,
@@ -178,6 +179,94 @@ class ComfyUIGeneratorTests(unittest.IsolatedAsyncioTestCase):
             output = await generator.generate_single_video(prompt="pan left", reference_image_paths=self.refs[:2])
         self.assertEqual((output.fmt, output.ext, output.data), ("bytes", "mp4", b"video-bytes"))
         self.assertEqual(fake.submitted["5"]["inputs"]["width"], 832)
+
+    async def test_before_job_runs_ahead_of_every_submission(self):
+        order = []
+        fake = FakeComfyUI()
+
+        async def request(client, method, path, **kwargs):
+            if path == "/prompt":
+                order.append("submit")
+            return await fake(method, path, **kwargs)
+
+        async def step_aside():
+            order.append("before")
+
+        generator = self._image_generator(before_job=step_aside)
+        with patch.object(ComfyUIClient, "_request", request):
+            await generator.generate_single_image(prompt="p")
+            await generator.generate_single_image(prompt="q")
+        self.assertEqual(order, ["before", "submit", "before", "submit"])
+
+    async def test_a_slow_answer_while_polling_does_not_fail_the_job(self):
+        fake = FakeComfyUI()
+        polls = []
+
+        async def request(client, method, path, **kwargs):
+            if path.startswith("/history/"):
+                polls.append(path)
+                if len(polls) < 3:
+                    raise ComfyUIBusyError("still loading a model")
+            return await fake(method, path, **kwargs)
+
+        generator = self._image_generator()
+        generator.client.poll_interval_seconds = 0
+        with patch.object(ComfyUIClient, "_request", request):
+            output = await generator.generate_single_image(prompt="p")
+        self.assertEqual(len(polls), 3)
+        self.assertEqual(output.data.size, (64, 36))
+
+    async def test_local_ollama_is_asked_to_unload_before_a_job(self):
+        from agent_runtime import aimax_adapters
+
+        calls = []
+
+        class Response:
+            def __init__(self, payload):
+                self.status, self.payload = 200, payload
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def json(self, content_type=None):
+                return self.payload
+
+            async def read(self):
+                return b"{}"
+
+        class Session:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            def get(self, url):
+                calls.append(("GET", url, None))
+                return Response({"models": [{"name": "qwen3-vl:8b"}, {"name": "bge-m3"}]})
+
+            def post(self, url, json=None):
+                calls.append(("POST", url, json))
+                return Response({})
+
+        with patch("aiohttp.ClientSession", Session):
+            with patch.object(aimax_adapters, "llm_base_url", return_value="http://127.0.0.1:11434/v1"):
+                await aimax_adapters._release_local_llm_memory()
+            self.assertEqual(calls, [
+                ("GET", "http://127.0.0.1:11434/api/ps", None),
+                ("POST", "http://127.0.0.1:11434/api/generate", {"model": "qwen3-vl:8b", "keep_alive": 0}),
+                ("POST", "http://127.0.0.1:11434/api/generate", {"model": "bge-m3", "keep_alive": 0}),
+            ])
+            calls.clear()
+            with patch.object(aimax_adapters, "llm_base_url", return_value="https://openrouter.ai/api/v1"):
+                await aimax_adapters._release_local_llm_memory()
+            self.assertEqual(calls, [])
 
     def test_agent_factory_builds_comfyui_generators_from_config(self):
         payload = {

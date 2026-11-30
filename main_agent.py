@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from typing import Any, Iterable
 from uuid import uuid4
@@ -111,12 +112,16 @@ async def amain(argv: list[str] | None = None) -> int:
         try:
             session_index = load_session_index()
             if args.new_session:
-                if args.new_session_name:
-                    session_index.create(project_name=args.new_session_name)
-                else:
-                    session_index.create()
+                selected = session_index.create(project_name=args.new_session_name or "")
             else:
-                session_index.set_active(args.session)
+                selected = session_index.set_active(args.session)
+            if os.environ.get("AIMAX_PIN_SESSION"):
+                # Another agent may be running in the same workspace: stay on this session,
+                # and say which one it is so the caller need not guess from the shared index.
+                from agent_runtime.session_index import pin_process_session
+
+                pin_process_session(selected["session_id"])
+                print_event({"type": "session", "session": session_index.snapshot()}, jsonl=args.jsonl)
         except KeyError:
             print(f"error: unknown session id: {args.session}", file=sys.stderr)
             return 2

@@ -13,6 +13,24 @@ from typing import Any
 from . import file_lock
 
 
+# When several agent processes share a workspace (the Web UI runs one per project in
+# the background), each must keep working on its own session whatever the others do.
+# A pinned process keeps its "active" session here instead of reading the shared file.
+_pinned_session_id: str | None = None
+
+
+def pin_process_session(session_id: str | None) -> None:
+    """Make this process treat *session_id* as the active session; None removes the pin."""
+    global _pinned_session_id
+    _pinned_session_id = session_id
+
+
+def _follow_pin(session_id: str) -> None:
+    global _pinned_session_id
+    if _pinned_session_id is not None:
+        _pinned_session_id = session_id
+
+
 STALE_KEYS = ["story", "characters", "script", "storyboard", "shot_descriptions", "camera_tree", "frames", "clips", "final_video"]
 
 
@@ -82,7 +100,7 @@ class SessionIndex:
 
     def active(self) -> dict[str, Any] | None:
         data = self.load()
-        session_id = str(data.get("active_session_id", ""))
+        session_id = _pinned_session_id or str(data.get("active_session_id", ""))
         if not session_id:
             return None
         record = data.get("sessions", {}).get(session_id)
@@ -134,6 +152,7 @@ class SessionIndex:
         sessions[final_id] = record
         data["active_session_id"] = final_id
         self.save(data)
+        _follow_pin(final_id)
         return record
 
     def get_or_create_active(self, idea: str = "", user_requirement: str = "", style: str = "") -> dict[str, Any]:
@@ -150,6 +169,7 @@ class SessionIndex:
             raise KeyError(f"Unknown session_id: {session_id}")
         data["active_session_id"] = normalized
         self.save(data)
+        _follow_pin(normalized)
         return dict(data["sessions"][normalized])
 
     @_synchronized

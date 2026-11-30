@@ -47,6 +47,10 @@ class ComfyUIError(RuntimeError):
     pass
 
 
+class ComfyUIBusyError(ComfyUIError):
+    """The server is up but did not answer in time, as happens while it loads a large model."""
+
+
 def load_workflow(path: str | Path) -> dict[str, Any]:
     workflow_path = Path(path)
     if not workflow_path.is_file():
@@ -170,11 +174,14 @@ class ComfyUIClient:
         api_key: str = "",
         timeout_seconds: float = 1800.0,
         poll_interval_seconds: float = 2.0,
+        before_job: Any = None,
     ) -> None:
         self.base_url = (base_url or DEFAULT_COMFYUI_BASE_URL).rstrip("/")
         self.api_key = api_key
         self.timeout_seconds = timeout_seconds
         self.poll_interval_seconds = poll_interval_seconds
+        # Awaited before every job is queued; used to make other GPU users step aside.
+        self.before_job = before_job
         self._object_info: dict[str, Any] = {}
 
     # -- HTTP -----------------------------------------------------------
@@ -196,6 +203,8 @@ class ComfyUIClient:
                         return response.status, {"message": text[:500]}
         except aiohttp.ClientConnectionError as exc:
             raise ComfyUIError(f"Cannot reach ComfyUI at {self.base_url}. Is it running? ({exc})") from exc
+        except asyncio.TimeoutError as exc:
+            raise ComfyUIBusyError(f"ComfyUI at {self.base_url} did not answer {method} {path} in time") from exc
 
     async def upload_image(self, data: bytes, extension: str = "png") -> str:
         name = f"aimax_{hashlib.sha1(data).hexdigest()[:16]}.{extension.lstrip('.').lower() or 'png'}"
@@ -256,6 +265,8 @@ class ComfyUIClient:
 
     async def run(self, workflow: dict[str, Any], extensions: tuple[str, ...], progress: Any = None) -> tuple[bytes, str]:
         """Queue *workflow*, wait for it, and return (bytes, extension) of its output."""
+        if self.before_job is not None:
+            await self.before_job()
         status, payload = await self._request("POST", "/prompt", json={"prompt": workflow, "client_id": f"aimax-{random.getrandbits(32):08x}"})
         if status >= 400 or "prompt_id" not in payload:
             raise ComfyUIError(f"ComfyUI rejected the workflow (HTTP {status}): {_describe_submit_error(payload)}")
@@ -265,8 +276,12 @@ class ComfyUIClient:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.timeout_seconds
         while True:
-            status, history = await self._request("GET", f"/history/{prompt_id}")
-            entry = history.get(prompt_id) if status < 400 and isinstance(history, dict) else None
+            try:
+                status, history = await self._request("GET", f"/history/{prompt_id}")
+            except ComfyUIBusyError:
+                # A slow answer is not a failed job; only the overall deadline ends the wait.
+                status, history = 0, None
+            entry = history.get(prompt_id) if 0 < status < 400 and isinstance(history, dict) else None
             if entry:
                 state = entry.get("status") or {}
                 if state.get("status_str") == "error":

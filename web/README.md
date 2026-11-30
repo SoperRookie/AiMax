@@ -38,3 +38,9 @@ Agent credentials continue to come from AiMax environment variables or `configs/
 A step bar above the conversation shows where a project stands: create project, choose mode, create with the agent, character design, storyboard planning, video generation. Step status is derived from the artifacts on disk (`src/flow.ts`). The button at its end only places a suggested message in the composer; the agent still does the work.
 
 Creating a project asks for a name and one of the three modes, and offers the generation settings: target video length (a seconds slider with 1, 3, 5, 8 and 10 minute shortcuts; 10 minutes is the maximum), image enhancement and voice synthesis. They are stored per project in `.working_dir/<session_id>/.generation_settings.json` through `/api/generation-settings` and applied by the Python adapters when the agent plans or renders.
+
+## Background work and the task list
+
+Each project gets its own agent process (`agents.mjs`), pinned to its session with `AIMAX_PIN_SESSION`, so switching projects leaves the previous one working. A message sent to a project is a task: up to `AIMAX_WEB_MAX_RUNNING` (default 2) run at once and the rest queue, oldest first. The Tasks view lists what is running and what is waiting, with the current tool and progress, and can open, stop or cancel each one.
+
+Reloading the page does not disturb running work: the server keeps the events of every task in flight (`GET /api/agent/turn?session=`) and the page rebuilds the conversation from them. A task that is stopped partway is noted in `.aimax/logs/interrupted_turns.jsonl` and shown in the project's history, with a button to continue.

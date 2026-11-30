@@ -95,6 +95,8 @@ npm test           # vitest
 
 Web 界面在对话之上加了一条流程引导（`web/src/flow.ts`）：创建项目 → 选择模式 → 对话创作 → 角色设计 → 分镜规划 → 视频生成。各步的状态只根据磁盘上的产物判断，“下一步”按钮只是把一句话填进输入框，仍由用户发送、由智能体执行。新建项目时选的模式和生成设置（视频时长、图像增强、语音合成）存在 `.working_dir/<session_id>/.generation_settings.json`，由适配器读取（`agent_runtime/generation_settings.py`）：时长在规划时变成镜头数要求、在渲染时变成每个镜头的帧数，图像增强是 `tools/image_enhancer.py` 的二次细化，语音合成是 `utils/voiceover.py`（目前只有 Windows 自带语音）。因此这些设置对终端界面和 MCP 发起的规划、渲染同样生效。
 
+Web 服务为每个项目各起一个智能体进程（`web/agents.mjs`），切换项目时原项目在后台继续运行。每个进程用环境变量 `AIMAX_PIN_SESSION` 钉在自己的会话上（`session_index.pin_process_session`），不受共享的 `active_session_id` 影响；多个智能体共用一个工作区时必须这样做。发给项目的一条消息是一个任务，同时运行的任务数受 `AIMAX_WEB_MAX_RUNNING`（默认 2）限制，超出的排队。服务端缓存每个进行中任务的事件，页面刷新或晚打开时据此恢复进度；被中途停掉的任务记在 `.aimax/logs/interrupted_turns.jsonl`，因为智能体自己的历史只在一轮结束时才写。
+
 规划用的文本模型可以换成本机的智能体命令行（`llm.cli` 或环境变量 `AIMAX_LLM_CLI`，见 `agent_runtime/cli_chat_model.py`）；它只替换管线里的规划模型，对话智能体需要工具调用，仍然走 `llm` 的接口配置。
 
 `main_mcp.py` 通过 stdio 提供 `aimax_plan`、`aimax_render`、`aimax_status`、`aimax_agent`（见 `agent_runtime/mcp_server.py`）。实际工作在一个分离的工作进程中运行（`main_mcp.py --worker <job_id>`，见 `agent_runtime/mcp_jobs.py`），客户端断开后仍会继续；每个工作区同一时间只能有一个任务。`integrations/aimax/` 存放 Codex / Claude Code 的插件清单。

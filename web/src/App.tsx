@@ -27,6 +27,7 @@ import {
   Settings,
   SlidersHorizontal,
   ListChecks,
+  ListTodo,
   Terminal,
   Trash2,
   Sun,
@@ -35,15 +36,15 @@ import {
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {deleteSession, getAgentConfig, getArtifacts, getGenerationSettings, getHistory, getSessions, saveAgentConfig, saveGenerationSettings, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
+import {deleteSession, getAgentConfig, getAgentStatus, getArtifacts, getGenerationSettings, getHistory, getSessions, getTurn, saveAgentConfig, saveGenerationSettings, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
 import {ArtifactsView, StoryboardPanel} from './ArtifactViews';
 import {applyAgentEvent, appendLocalUser, composeAgentPrompt, createChatState, humanize} from './events';
-import {DEFAULT_GENERATION_SETTINGS, MODES, flowSteps, nextAction, type GenerationSettings} from './flow';
+import {CONTINUE_PROMPT, DEFAULT_GENERATION_SETTINGS, RENDER_PROMPT, MODES, flowSteps, nextAction, type GenerationSettings} from './flow';
 import {FlowStepper, GenerationOptions, GenerationSettingsDialog, ModePicker} from './FlowViews';
 import {LANG_STORAGE_KEY, LANGUAGES, resolveLang, setLang as applyLang, t, tl, type Lang} from './i18n';
 import {matchingSlashCommands, shouldShowSlashCommands, type SlashCommandMatch} from './slashCommands';
 import {applyTheme, resolveTheme, THEME_STORAGE_KEY, type Theme} from './theme';
-import type {AgentConfig, AgentEvent, Artifact, ChatState, ConfigSection, Message, SessionSummary, WorkspaceUpload} from './types';
+import type {AgentConfig, AgentEvent, Artifact, ChatState, ConfigSection, Message, SessionSummary, Task, WorkspaceUpload} from './types';
 
 const CONTEXT_TARGET = 160_000;
 
@@ -57,7 +58,7 @@ function initialLang(): Lang {
   return resolveLang(stored, window.navigator.language);
 }
 
-type WorkspaceView = 'workspace' | 'artifacts' | 'settings';
+type WorkspaceView = 'workspace' | 'tasks' | 'artifacts' | 'settings';
 
 export default function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -65,7 +66,11 @@ export default function App() {
   const [chat, setChat] = useState<ChatState>(() => createChatState());
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('workspace');
-  const [agentReady, setAgentReady] = useState(false);
+  // Projects whose agent process is up, and what each is doing; other projects keep working in the background.
+  const [agentSessions, setAgentSessions] = useState<Set<string>>(() => new Set());
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [maxRunning, setMaxRunning] = useState(2);
+  const selectedRef = useRef('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [storyboardPanelOpen, setStoryboardPanelOpen] = useState(false);
@@ -92,7 +97,12 @@ export default function App() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Events up to this sequence number are already part of the loaded conversation.
+  const appliedSeqRef = useRef(0);
 
+  selectedRef.current = selectedSessionId;
+  const agentReady = agentSessions.has(selectedSessionId);
+  const selectedTask = tasks.find((task) => task.sessionId === selectedSessionId);
   const selectedSession = sessions.find((session) => session.sessionId === selectedSessionId);
   const slashMatches = useMemo(() => matchingSlashCommands(draft), [draft]);
   const showSlashCommands = shouldShowSlashCommands(draft, chat.busy);
@@ -138,23 +148,51 @@ export default function App() {
   useEffect(() => subscribeToEvents((event) => {
     if (event.type === 'sessions_changed') {
       setSessions(event.sessions || []);
-      if (event.activeSessionId) setSelectedSessionId(event.activeSessionId);
       return;
     }
-    if (event.type === 'bridge_status') {
-      if (event.status === 'ready' || event.status === 'starting') setAgentReady(true);
-      if (event.status === 'stopped' || event.status === 'error') setAgentReady(false);
+    if (event.type === 'tasks') {
+      setTasks(event.tasks || []);
+      return;
     }
+    if (event.type === 'bridge_status' && event.sessionId) {
+      const sessionId = event.sessionId;
+      const up = event.status === 'ready' || event.status === 'starting';
+      setAgentSessions((current) => {
+        if (current.has(sessionId) === up) return current;
+        const next = new Set(current);
+        if (up) next.add(sessionId);
+        else next.delete(sessionId);
+        return next;
+      });
+    }
+    // Everything below is about the conversation on screen; background projects report through the task list.
+    if (event.sessionId && event.sessionId !== selectedRef.current) return;
     if (event.type === 'session') {
       const sessionId = event.session?.active_session_id || event.session?.session?.session_id || '';
       if (sessionId) {
+        // The agent moved this conversation to a new session (a new idea in an old project): follow it.
         setSelectedSessionId(sessionId);
+        setAgentSessions((current) => new Set(current).add(sessionId));
         void refreshSessions();
         void refreshArtifacts(sessionId);
       }
     }
+    if (event.seq && event.seq <= appliedSeqRef.current) return;
     setChat((current) => applyAgentEvent(current, event));
   }, () => undefined), [refreshArtifacts, refreshSessions]);
+
+  /** A project's conversation: finished turns from the history, plus the turn still running, if any. */
+  const loadConversation = useCallback(async (sessionId: string) => {
+    const [history, live] = await Promise.all([getHistory(sessionId), getTurn(sessionId).catch(() => null)]);
+    let state = createChatState(history.messages);
+    if (live && live.state !== 'idle') {
+      state = appendLocalUser(state, live.text);
+      for (const event of live.events) state = applyAgentEvent(state, event);
+      state = {...state, busy: true};
+    }
+    if (live) appliedSeqRef.current = live.seq;
+    return state;
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -163,14 +201,16 @@ export default function App() {
         const state = await refreshSessions();
         if (cancelled || !state.activeSessionId) return;
         setSelectedSessionId(state.activeSessionId);
-        const [history] = await Promise.all([
-          getHistory(state.activeSessionId),
+        const [conversation, status] = await Promise.all([
+          loadConversation(state.activeSessionId),
+          getAgentStatus(),
           refreshArtifacts(state.activeSessionId),
-          startAgent({sessionId: state.activeSessionId}),
         ]);
         if (!cancelled) {
-          setChat(createChatState(history.messages));
-          setAgentReady(true);
+          setChat(conversation);
+          setTasks(status.tasks);
+          setMaxRunning(status.maxRunning);
+          setAgentSessions(new Set(status.agents.map((agent) => agent.sessionId)));
         }
       } catch (error) {
         if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error));
@@ -179,7 +219,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [refreshArtifacts, refreshSessions]);
+  }, [loadConversation, refreshArtifacts, refreshSessions]);
 
   useEffect(() => {
     if (!runningRender || !selectedSessionId) return;
@@ -272,13 +312,8 @@ export default function App() {
     setMobileSidebarOpen(false);
     setChat(createChatState());
     try {
-      const [history] = await Promise.all([
-        getHistory(sessionId),
-        refreshArtifacts(sessionId),
-        startAgent({sessionId}),
-      ]);
-      setChat(createChatState(history.messages));
-      setAgentReady(true);
+      await refreshArtifacts(sessionId);
+      setChat(await loadConversation(sessionId));
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : String(error));
     }
@@ -299,18 +334,15 @@ export default function App() {
     setLoadError('');
     setMobileSidebarOpen(false);
     try {
-      await startAgent({newSession: true, projectName});
-      setAgentReady(true);
-      await new Promise((resolve) => window.setTimeout(resolve, 450));
-      const state = await refreshSessions();
-      setSelectedSessionId(state.activeSessionId);
+      const {sessionId} = await startAgent({newSession: true, projectName});
+      setAgentSessions((current) => new Set(current).add(sessionId));
+      await refreshSessions();
+      setSelectedSessionId(sessionId);
       setChat(createChatState());
       setArtifacts([]);
       setWorkspaceView('workspace');
-      if (state.activeSessionId) {
-        const saved = await saveGenerationSettings(state.activeSessionId, newProjectSettings);
-        setGeneration(saved.settings);
-      }
+      const saved = await saveGenerationSettings(sessionId, newProjectSettings);
+      setGeneration(saved.settings);
       setNewProjectOpen(false);
       setNewProjectName('');
       // The mode's opening line goes into the composer for the user to finish.
@@ -330,12 +362,16 @@ export default function App() {
     setDraft('');
     setChat((current) => appendLocalUser(current, text));
     try {
-      if (!agentReady) {
-        await startAgent(selectedSessionId ? {sessionId: selectedSessionId} : {newSession: true});
-        setAgentReady(true);
+      // Starting is a no-op for a project whose agent is already up, including one working in the background.
+      const {sessionId} = await startAgent(selectedSessionId ? {sessionId: selectedSessionId} : {newSession: true});
+      setAgentSessions((current) => new Set(current).add(sessionId));
+      if (sessionId !== selectedSessionId) {
+        setSelectedSessionId(sessionId);
+        selectedRef.current = sessionId;
+        void refreshSessions();
       }
       const outbound = composeAgentPrompt(text, workspaceUploads.map((file) => file.path));
-      await sendMessage(outbound);
+      await sendMessage(outbound, sessionId);
       setWorkspaceUploads([]);
     } catch (error) {
       const event: AgentEvent = {type: 'error', message: error instanceof Error ? error.message : String(error)};
@@ -373,8 +409,7 @@ export default function App() {
   }
 
   async function stop() {
-    await stopAgent();
-    setAgentReady(false);
+    await stopAgent(selectedSessionId);
     setChat((current) => ({...current, busy: false}));
   }
 
@@ -392,7 +427,6 @@ export default function App() {
         setSelectedSessionId('');
         setChat(createChatState());
         setArtifacts([]);
-        setAgentReady(false);
         if (state.activeSessionId) await openSession(state.activeSessionId);
       }
     } catch (error) {
@@ -403,6 +437,9 @@ export default function App() {
   }
 
   const contextPercent = Math.min(100, Math.round((chat.promptTokens / CONTEXT_TARGET) * 100));
+  // The index still says "planning" or "rendering" for work that was cut short.
+  const interrupted = Boolean(selectedSession) && isWorkingStage(selectedSession?.stage || '') && !selectedTask && !chat.busy && !draft.trim();
+  const queuedAhead = selectedTask?.state === 'queued' ? tasks.filter((task) => task.state === 'queued').findIndex((task) => task.sessionId === selectedSessionId) : -1;
   const hasConversation = chat.messages.length > 0;
 
   return (
@@ -414,6 +451,11 @@ export default function App() {
         selectedSessionId={selectedSessionId}
         activeView={workspaceView}
         theme={theme}
+        tasks={tasks}
+        onTasks={() => {
+          setWorkspaceView('tasks');
+          setMobileSidebarOpen(false);
+        }}
         agentState={chat.busy ? 'busy' : agentReady ? 'ready' : 'offline'}
         onToggle={() => setSidebarOpen((value) => !value)}
         onMobileClose={() => setMobileSidebarOpen(false)}
@@ -447,12 +489,12 @@ export default function App() {
             )}
             <div className="workspace-title-copy">
               <strong>
-                {workspaceView === 'settings' ? t('Settings') : workspaceView === 'artifacts' ? t('Artifacts') : selectedSession ? sessionTitle(selectedSession) : t('New video')}
+                {workspaceView === 'settings' ? t('Settings') : workspaceView === 'tasks' ? t('Tasks') : workspaceView === 'artifacts' ? t('Artifacts') : selectedSession ? sessionTitle(selectedSession) : t('New video')}
               </strong>
               {workspaceView === 'settings' && <span>configs/agent.local.yaml</span>}
               {workspaceView === 'artifacts' && selectedSession && <span>{sessionTitle(selectedSession)}</span>}
               {workspaceView === 'workspace' && selectedSession && (
-                <span className={`stage-badge tone-${stageTone(selectedSession.stage)}`}>{stageLabel(selectedSession.stage)}</span>
+                <span className={`stage-badge tone-${stageTone(shownStage(selectedSession, tasks))}`}>{stageLabel(shownStage(selectedSession, tasks))}</span>
               )}
             </div>
           </div>
@@ -491,7 +533,7 @@ export default function App() {
         {workspaceView === 'workspace' && (
           <FlowStepper
             steps={steps}
-            action={chat.busy ? null : nextAction(steps, generation.mode)}
+            action={chat.busy ? null : nextAction(steps, generation.mode, chat.messages.length > 0)}
             onAction={fillDraft}
             onOpenSettings={selectedSessionId ? openGenerationDialog : openNewProjectDialog}
           />
@@ -500,17 +542,30 @@ export default function App() {
         {workspaceView === 'workspace' ? (
           <div className="conversation" ref={scrollRef}>
             {!hasConversation ? (
-              <EmptyState theme={theme} onPick={(text) => {
+              <EmptyState theme={theme} started={steps.some((step) => step.key === 'create' && step.status === 'done')} onPick={(text) => {
                 setDraft(text);
                 textareaRef.current?.focus();
               }} />
             ) : (
               <div className="message-stream">
                 {chat.messages.map((message) => <MessageRow key={message.id} message={message} />)}
-                {chat.busy && <ThinkingRow messages={chat.messages} />}
+                {chat.busy && (queuedAhead >= 0 ? <QueuedRow ahead={queuedAhead} /> : <ThinkingRow messages={chat.messages} />)}
               </div>
             )}
           </div>
+        ) : workspaceView === 'tasks' ? (
+          <TasksView
+            tasks={tasks}
+            sessions={sessions}
+            maxRunning={maxRunning}
+            onOpen={(sessionId) => {
+              setWorkspaceView('workspace');
+              void openSession(sessionId);
+            }}
+            onStop={(sessionId) => void stopAgent(sessionId).then(() => {
+              if (sessionId === selectedSessionId) setChat((current) => ({...current, busy: false}));
+            })}
+          />
         ) : workspaceView === 'artifacts' ? (
           <ArtifactsView session={selectedSession} artifacts={artifacts} />
         ) : (
@@ -522,6 +577,12 @@ export default function App() {
             <div className="inline-error" role="alert">
               <span>{loadError}</span>
               <button onClick={() => setLoadError('')} aria-label={t('Dismiss error')}><X size={15} /></button>
+            </div>
+          )}
+          {interrupted && (
+            <div className="inline-notice" role="status">
+              <span>{t('This project was stopped partway. Everything generated so far is kept.')}</span>
+              <button onClick={() => fillDraft(t(selectedSession?.stage === 'rendering' ? RENDER_PROMPT : CONTINUE_PROMPT))}>{t('Continue')}</button>
             </div>
           )}
           {showSlashCommands && <SlashCommandMenu matches={slashMatches} contextPercent={contextPercent} onSelect={(command) => {
@@ -652,13 +713,15 @@ const AGENT_STATE_LABELS = {
   offline: ['Agent offline', 'Starts when you send a message'],
 } as const;
 
-function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, theme, agentState, onToggle, onMobileClose, onNew, onSelect, onWorkspace, onArtifacts, onSettings, onDelete}: {
+function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, theme, tasks, onTasks, agentState, onToggle, onMobileClose, onNew, onSelect, onWorkspace, onArtifacts, onSettings, onDelete}: {
   open: boolean;
   mobileOpen: boolean;
   sessions: SessionSummary[];
   selectedSessionId: string;
   activeView: WorkspaceView;
   theme: Theme;
+  tasks: Task[];
+  onTasks: () => void;
   agentState: keyof typeof AGENT_STATE_LABELS;
   onToggle: () => void;
   onMobileClose: () => void;
@@ -684,6 +747,10 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, the
         <button className="new-project-button" onClick={onNew}><Plus size={16} /><span>{t('New project')}</span></button>
         <nav className="primary-nav" aria-label={t('Primary navigation')}>
           <button className={activeView === 'workspace' ? 'is-active' : ''} onClick={onWorkspace}><Folder size={17} /><span>{t('Workspace')}</span></button>
+          <button className={activeView === 'tasks' ? 'is-active' : ''} onClick={onTasks}>
+            <ListTodo size={17} /><span>{t('Tasks')}</span>
+            {tasks.length > 0 && <em className="nav-count">{tasks.length}</em>}
+          </button>
           <button className={activeView === 'artifacts' ? 'is-active' : ''} onClick={onArtifacts}><Files size={17} /><span>{t('Artifacts')}</span></button>
           <button className={activeView === 'settings' ? 'is-active' : ''} onClick={onSettings}><Settings size={17} /><span>{t('Settings')}</span></button>
         </nav>
@@ -696,10 +763,10 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, the
                 className={`session-item ${session.sessionId === selectedSessionId ? 'is-selected' : ''}`}
               >
                 <button className="session-open" onClick={() => onSelect(session.sessionId)}>
-                  <i className={`stage-dot tone-${stageTone(session.stage)}`} aria-hidden="true" />
+                  <i className={`stage-dot tone-${stageTone(shownStage(session, tasks))}`} aria-hidden="true" />
                   <span className="session-copy">
                     <strong>{sessionTitle(session)}</strong>
-                    <small>{relativeTime(session.updatedAt)} · {stageLabel(session.stage)}</small>
+                    <small>{relativeTime(session.updatedAt)} · {stageLabel(shownStage(session, tasks))}</small>
                   </span>
                 </button>
                 <button className="session-delete" onClick={() => onDelete(session)} aria-label={t('Delete {name}', {name: sessionTitle(session)})} title={t('Delete project')}>
@@ -743,7 +810,17 @@ const STARTERS = [
   },
 ] as const;
 
-function EmptyState({theme, onPick}: {theme: Theme; onPick: (prompt: string) => void}) {
+function EmptyState({theme, started, onPick}: {theme: Theme; started: boolean; onPick: (prompt: string) => void}) {
+  if (started) {
+    // The project already has work on disk; offering the three starting points again would mislead.
+    return (
+      <section className="empty-state">
+        <img className="empty-state-logo" src={theme === 'dark' ? '/aimax-light.svg' : '/aimax-dark.svg'} alt="AiMax" />
+        <h1>{t('Pick up where you left off')}</h1>
+        <p>{t('This project already has work in it. The steps above show how far it got; use the button at their end to continue, or open Artifacts to review it.')}</p>
+      </section>
+    );
+  }
   return (
     <section className="empty-state">
       <img className="empty-state-logo" src={theme === 'dark' ? '/aimax-light.svg' : '/aimax-dark.svg'} alt="AiMax" />
@@ -834,6 +911,54 @@ function activityToolKind(tool?: string) {
   if (name === 'run_shell') return 'shell';
   if (name === 'sleep') return 'time';
   return 'file';
+}
+
+function QueuedRow({ahead}: {ahead: number}) {
+  return (
+    <div className="thinking-row">
+      <span className="thinking-mark"><i /><i /><i /></span>
+      <span>{ahead > 0 ? t('Queued · {n} ahead in line', {n: ahead}) : t('Queued · starts when a running task finishes')}</span>
+    </div>
+  );
+}
+
+function TasksView({tasks, sessions, maxRunning, onOpen, onStop}: {
+  tasks: Task[];
+  sessions: SessionSummary[];
+  maxRunning: number;
+  onOpen: (sessionId: string) => void;
+  onStop: (sessionId: string) => void;
+}) {
+  const running = tasks.filter((task) => task.state === 'running');
+  const queued = tasks.filter((task) => task.state === 'queued');
+  const row = (task: Task, position?: number) => {
+    const session = sessions.find((item) => item.sessionId === task.sessionId);
+    const detail = task.state === 'queued'
+      ? t('Waiting · position {n}', {n: (position ?? 0) + 1})
+      : tl([task.tool ? humanize(task.tool) : '', task.progress].filter(Boolean).join(' · ')) || t('AiMax is thinking');
+    return (
+      <li key={task.sessionId} className={`task-row is-${task.state}`}>
+        <i className={`stage-dot tone-${task.state === 'running' ? 'active' : 'idle'}`} aria-hidden="true" />
+        <div className="task-copy">
+          <strong>{sessionTitle(session)}</strong>
+          <span className="task-detail">{detail}</span>
+          <small title={task.text}>{task.text}</small>
+        </div>
+        <span className="task-since">{relativeTime(task.since)}</span>
+        <button onClick={() => onOpen(task.sessionId)}>{t('Open')}</button>
+        <button className="danger" onClick={() => onStop(task.sessionId)}>{task.state === 'queued' ? t('Cancel') : t('Stop')}</button>
+      </li>
+    );
+  };
+  return (
+    <section className="tasks-view">
+      <p className="tasks-note">{t('Projects keep working in the background. Up to {n} tasks run at once; the rest wait in line.', {n: maxRunning})}</p>
+      <h2>{t('Running')}<span>{running.length}</span></h2>
+      {running.length ? <ul className="task-list">{running.map((task) => row(task))}</ul> : <p className="tasks-empty">{t('Nothing is running.')}</p>}
+      <h2>{t('Queued')}<span>{queued.length}</span></h2>
+      {queued.length ? <ul className="task-list">{queued.map((task, index) => row(task, index))}</ul> : <p className="tasks-empty">{t('Nothing is waiting.')}</p>}
+    </section>
+  );
 }
 
 function ThinkingRow({messages}: {messages: Message[]}) {
@@ -1058,8 +1183,23 @@ function sessionTitle(session?: SessionSummary) {
   return session.sessionId.replace(/^\d{8}-\d{6}-?/, '') || t('Untitled video');
 }
 
+function isWorkingStage(stage: string) {
+  return stage === 'rendering' || stage.endsWith('_planning');
+}
+
+/** The stage to show: a project with a task says so, and work that is no longer running reads as interrupted. */
+function shownStage(session: SessionSummary, tasks: Task[]) {
+  const task = tasks.find((item) => item.sessionId === session.sessionId);
+  if (task?.state === 'queued') return 'queued';
+  if (task) return isWorkingStage(session.stage) ? session.stage : 'working';
+  return isWorkingStage(session.stage) ? 'interrupted' : session.stage;
+}
+
 function stageLabel(stage: string) {
   const labels: Record<string, string> = {
+    interrupted: 'Interrupted',
+    queued: 'Queued',
+    working: 'Working',
     created: 'Created',
     narrative_planning: 'Planning',
     narrative_planned: 'Plan ready',
@@ -1075,7 +1215,7 @@ function stageLabel(stage: string) {
 function stageTone(stage: string) {
   if (stage === 'error') return 'error';
   if (stage === 'rendered') return 'done';
-  if (stage === 'rendering' || stage.endsWith('_planning')) return 'active';
+  if (stage === 'rendering' || stage === 'working' || stage.endsWith('_planning')) return 'active';
   if (stage.endsWith('_planned')) return 'ready';
   return 'idle';
 }

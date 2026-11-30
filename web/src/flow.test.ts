@@ -53,3 +53,11 @@ describe('durationSummary', () => {
     expect(durationSummary(600).shots).toBe(120);
   });
 });
+
+describe('resuming', () => {
+  it('offers to continue rather than start over once there is a conversation', () => {
+    const steps = flowSteps({hasProject: true, mode: 'idea2video', hasConversation: true, artifactPaths: []});
+    expect(nextAction(steps, 'idea2video', false)?.label).toBe('Start creating');
+    expect(nextAction(steps, 'idea2video', true)?.label).toBe('Continue creating');
+  });
+});

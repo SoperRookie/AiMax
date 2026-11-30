@@ -73,17 +73,21 @@ export function flowSteps(input: {hasProject: boolean; mode: string; hasConversa
 }
 
 /** What to offer as the next move: a label for the button and the message it puts in the composer. */
-export function nextAction(steps: FlowStep[], mode: string): {label: string; prompt: string} | null {
+export const RENDER_PROMPT = 'The plan looks good. Render the video now.';
+export const CONTINUE_PROMPT = 'Continue planning this project from where it stopped. Reuse what is already saved; do not start a new project.';
+
+export function nextAction(steps: FlowStep[], mode: string, hasConversation = false): {label: string; prompt: string} | null {
   const current = steps.find((step) => step.status === 'current');
   if (!current) return null;
   switch (current.key) {
     case 'create':
+      if (hasConversation) return {label: 'Continue creating', prompt: CONTINUE_PROMPT};
       return {label: 'Start creating', prompt: MODES.find((item) => item.key === mode)?.prompt ?? ''};
     case 'design':
     case 'storyboard':
       return {label: 'Plan characters and storyboard', prompt: 'Continue the planning: finish the character design and the storyboard for this project.'};
     case 'video':
-      return {label: 'Generate the video', prompt: 'The plan looks good. Render the video now.'};
+      return {label: 'Generate the video', prompt: RENDER_PROMPT};
     default:
       return null;
   }

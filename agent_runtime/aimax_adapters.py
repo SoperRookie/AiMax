@@ -56,7 +56,7 @@ def build_aimax_adapter_specs(workspace_root: str | Path, session_index: Any) ->
                 "Create or revise AiMax structured text artifacts for the active session. "
                 "Idea mode writes story, characters, script, and scene-level storyboard/shot_decomposition/camera_tree under idea2video/scene_<idx>/. "
                 "Script mode writes characters, storyboard, shot_decomposition, and camera_tree under script2video/. "
-                "Pass the active session_id from prompt context when the user is working in the selected project. An empty active session is initialized in place; a different source on a non-empty session creates a new session instead of overwriting existing artifacts. If idea/script/revision_target are omitted and the active session has an idea, continue that session and fill missing structured text artifacts. "
+                "Pass the active session_id from prompt context when the user is working in the selected project. An empty active session is initialized in place; a different source on a non-empty session creates a new session instead of overwriting existing artifacts. To continue a project, omit idea, script and revision_target: the tool reuses the session's saved idea or script and fills in the missing artifacts. Never pass a file path as idea or script. "
                 "It does not generate keyframes, video clips, or final video. Call this before revising storyboard/shots when those artifacts do not exist."
             ),
             handler=adapter.aimax_narrative_planning,
@@ -113,7 +113,11 @@ class AiMaxAdapters:
         user_requirement = str(args.get("user_requirement", "") or "").strip()
         requested_style = str(args.get("style", "") or "").strip()
         style = requested_style
-        session = self._resolve_session(str(args.get("session_id", "") or ""), idea=idea, script=script, user_requirement=user_requirement, style=requested_style)
+        requested_session_id = str(args.get("session_id", "") or "")
+        if self._names_saved_source(requested_session_id, idea) or self._names_saved_source(requested_session_id, script):
+            # The model pointed at the project's saved source instead of quoting it: it means "carry on".
+            idea = script = ""
+        session = self._resolve_session(requested_session_id, idea=idea, script=script, user_requirement=user_requirement, style=requested_style)
         session_id = session["session_id"]
         working_dir = self.session_index.working_dir(session_id)
         idea_dir = working_dir / "idea2video"
@@ -127,7 +131,13 @@ class AiMaxAdapters:
             if revision_target:
                 return await self._revise_narrative_artifact(session_id, working_dir, revision_target, str(args.get("revision_instruction") or "").strip(), runtime)
             session_idea = str(session.get("idea") or "").strip()
-            if session_idea:
+            saved_script = script_dir / "script.txt"
+            if saved_script.is_file() and saved_script.read_text(encoding="utf-8").strip():
+                # A script project keeps its source here; resuming it must stay in script mode.
+                script = saved_script.read_text(encoding="utf-8").strip()
+                user_requirement = user_requirement or str(session.get("user_requirement") or "").strip()
+                style = requested_style or str(session.get("style") or "").strip() or "Cinematic, coherent, 16:9"
+            elif session_idea:
                 idea = session_idea
                 user_requirement = user_requirement or str(session.get("user_requirement") or "").strip()
                 style = requested_style or str(session.get("style") or "").strip() or "Cinematic, coherent, 16:9"
@@ -433,6 +443,26 @@ class AiMaxAdapters:
         _write_render_status(working_dir, status="dependency_missing", payload=payload)
         return ToolResult("aimax_render_video", False, "No render mode matched current session.", payload)
 
+    def _names_saved_source(self, session_id: str, value: str) -> bool:
+        """Whether *value* is a path to a file already saved in the session, rather than an idea or script."""
+        if not value or len(value) > 260 or "\n" in value:
+            return False
+        try:
+            session = self.session_index.get(session_id) if session_id else self.session_index.active()
+        except ValueError:
+            return False
+        if session is None:
+            return False
+        working_dir = self.session_index.working_dir(session["session_id"]).resolve()
+        try:
+            for base in (working_dir, self.workspace_root.resolve()):
+                candidate = (base / value).resolve()
+                if candidate.is_file() and candidate.is_relative_to(working_dir):
+                    return True
+        except (OSError, ValueError):
+            return False
+        return False
+
     def _resolve_session(self, session_id: str, *, idea: str, script: str, user_requirement: str, style: str) -> dict[str, Any]:
         requested_source = idea or script
         if session_id:
@@ -593,8 +623,35 @@ def _build_api_chat_model() -> Any:
     )
 
 
+async def _release_local_llm_memory() -> None:
+    """Ask a local Ollama to unload its models so ComfyUI gets the GPU to itself.
+
+    Both keep their models in GPU memory between calls. Left alone on one card they
+    push each other into system memory, and a three-minute video job runs for half an
+    hour. Ollama reloads on its next request, which costs a few seconds.
+    """
+    import aiohttp
+
+    base_url = llm_base_url().strip().rstrip("/")
+    root = base_url[:-3] if base_url.endswith("/v1") else base_url
+    if not any(host in root for host in ("//127.0.0.1", "//localhost", "//[::1]")):
+        return
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+            async with session.get(f"{root}/api/ps") as response:
+                if response.status != 200:
+                    return  # a local server, but not Ollama
+                loaded = (await response.json(content_type=None)).get("models") or []
+            for model in loaded:
+                async with session.post(f"{root}/api/generate", json={"model": model.get("name"), "keep_alive": 0}) as response:
+                    await response.read()
+    except Exception:
+        logging.debug("Could not ask the local LLM server to release GPU memory", exc_info=True)
+
+
 def _comfyui_generator(cls: Any, section: str, settings: dict[str, Any] | None = None) -> Any:
     options = comfyui_options(section)
+    options["before_job"] = _release_local_llm_memory
     if settings and section == "video":
         params = dict(options.get("params") or {})
         params.update(video_params(settings, float(params.get("fps", 16))))

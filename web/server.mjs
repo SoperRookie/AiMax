@@ -2,8 +2,8 @@ import {createReadStream, existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {createAgentPool} from './agents.mjs';
 import {readAgentConfig, saveAgentConfig} from './config-store.mjs';
 import {
   artifactContentType,
@@ -26,9 +26,18 @@ const configuredUploadLimit = Number(process.env.AIMAX_WEB_UPLOAD_MAX_BYTES || 1
 const uploadMaxBytes = Number.isFinite(configuredUploadLimit) && configuredUploadLimit > 0
   ? configuredUploadLimit
   : 100 * 1024 * 1024;
+// How many project tasks may run at once; the rest queue. They share one GPU and one text model.
+const configuredMaxRunning = Number(process.env.AIMAX_WEB_MAX_RUNNING || 2);
+const maxRunningTasks = Number.isInteger(configuredMaxRunning) && configuredMaxRunning > 0 ? configuredMaxRunning : 2;
 const subscribers = new Set();
-let agentProcess = null;
-let activeSessionId = '';
+const agents = createAgentPool({
+  repoRoot,
+  agentCommand,
+  agentEntry: process.env.AIMAX_AGENT_ENTRY || 'main_agent.py',
+  send,
+  maxRunning: maxRunningTasks,
+  onSessionsChanged: async () => send({type: 'sessions_changed', ...(await readSessionState(repoRoot))}),
+});
 
 let vite = null;
 
@@ -46,7 +55,7 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname === '/api/config' && request.method === 'PUT') {
       const config = await saveAgentConfig(repoRoot, await readJsonBody(request));
-      stopAgent('config');
+      agents.stopAll('Configuration updated');
       return sendJson(response, 200, config);
     }
     if (url.pathname === '/api/sessions' && request.method === 'DELETE') {
@@ -55,10 +64,9 @@ const server = createServer(async (request, response) => {
       if (!current.sessions.some((session) => session.sessionId === sessionId)) {
         return sendJson(response, 404, {error: 'Project not found'});
       }
-      if (sessionId === activeSessionId) stopAgent('delete');
+      agents.stop(sessionId, 'Project deleted');
       const state = await deleteSession(repoRoot, sessionId);
-      activeSessionId = state.activeSessionId;
-      broadcast({type: 'sessions_changed', ...state});
+      send({type: 'sessions_changed', ...state});
       return sendJson(response, 200, state);
     }
     if (url.pathname === '/api/generation-settings' && (request.method === 'GET' || request.method === 'PUT')) {
@@ -103,23 +111,30 @@ const server = createServer(async (request, response) => {
       if (projectName.length > 64) {
         return sendJson(response, 400, {error: 'Project name must be 64 characters or fewer'});
       }
-      await startAgent({newSession: body.newSession === true, sessionId, projectName});
-      return sendJson(response, 200, {ok: true});
+      const started = await agents.start({newSession: body.newSession === true, sessionId, projectName});
+      return sendJson(response, 200, {ok: true, sessionId: started});
     }
     if (url.pathname === '/api/messages' && request.method === 'POST') {
       const body = await readJsonBody(request);
       const text = String(body.text || '').trim();
       if (!text) return sendJson(response, 400, {error: 'Message text is required'});
-      if (!agentProcess?.stdin.writable) return sendJson(response, 409, {error: 'Agent is not running'});
-      agentProcess.stdin.write(`${text}\n`);
-      return sendJson(response, 202, {ok: true});
+      const state = agents.sendMessage(String(body.sessionId || ''), text);
+      if (!state) return sendJson(response, 409, {error: 'Agent is not running or is still busy'});
+      return sendJson(response, 202, {ok: true, state});
+    }
+    if (url.pathname === '/api/agent/turn' && request.method === 'GET') {
+      return sendJson(response, 200, agents.turnSnapshot(url.searchParams.get('session') || ''));
+    }
+    if (url.pathname === '/api/agent/status' && request.method === 'GET') {
+      return sendJson(response, 200, {agents: agents.status(), tasks: agents.tasks(), maxRunning: maxRunningTasks});
     }
     if (url.pathname === '/api/agent/stop' && request.method === 'POST') {
-      stopAgent('user');
+      const body = await readJsonBody(request);
+      agents.stop(String(body.sessionId || ''));
       return sendJson(response, 200, {ok: true});
     }
     if (url.pathname === '/api/health' && request.method === 'GET') {
-      return sendJson(response, 200, {ok: true, agentRunning: Boolean(agentProcess), activeSessionId, planner: process.env.AIMAX_LLM_CLI || ''});
+      return sendJson(response, 200, {ok: true, agents: agents.status(), planner: process.env.AIMAX_LLM_CLI || ''});
     }
     if (url.pathname === '/assets/aimax.png' && request.method === 'GET') {
       response.writeHead(200, {'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=3600'});
@@ -152,76 +167,6 @@ server.listen(port, host, () => {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-async function startAgent({newSession, sessionId, projectName = ''}) {
-  if (newSession && sessionId) throw new Error('Choose either a new or existing session');
-  stopAgent('switch');
-  const {command, args} = agentCommand();
-  const sessionArgs = newSession
-    ? ['--new-session', ...(projectName ? ['--new-session-name', projectName] : [])]
-    : sessionId
-      ? ['--session', sessionId]
-      : [];
-  activeSessionId = sessionId;
-  const agentEntry = process.env.AIMAX_AGENT_ENTRY || 'main_agent.py';
-  const child = spawn(command, [...args, agentEntry, '--jsonl', '--stdin-repl', ...sessionArgs], {
-    cwd: repoRoot,
-    env: process.env,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-  agentProcess = child;
-  let childStdoutBuffer = '';
-  broadcast({type: 'bridge_status', status: 'starting', message: newSession ? 'Creating workspace' : 'Opening workspace'});
-  child.stdout.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => {
-    if (agentProcess !== child) return;
-    childStdoutBuffer += String(chunk);
-    const lines = childStdoutBuffer.split(/\r?\n/);
-    childStdoutBuffer = lines.pop() || '';
-    for (const line of lines) consumeAgentLine(line);
-  });
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk) => {
-    if (agentProcess !== child) return;
-    for (const line of String(chunk).split(/\r?\n/)) {
-      if (line.trim()) broadcast({type: 'terminal', stream: 'stderr', line});
-    }
-  });
-  child.on('error', (error) => {
-    if (agentProcess !== child) return;
-    broadcast({type: 'error', message: `Agent process error: ${error.message}`});
-  });
-  child.on('exit', (code, signal) => {
-    if (agentProcess !== child) return;
-    agentProcess = null;
-    broadcast({
-      type: 'bridge_status',
-      status: code === 0 || signal === 'SIGTERM' ? 'stopped' : 'error',
-      message: signal ? `Agent stopped by ${signal}` : `Agent exited with code ${code ?? 0}`,
-    });
-  });
-  setTimeout(async () => {
-    if (agentProcess !== child) return;
-    const state = await readSessionState(repoRoot);
-    activeSessionId = state.activeSessionId || sessionId || activeSessionId;
-    broadcast({type: 'sessions_changed', ...state, activeSessionId});
-    broadcast({type: 'bridge_status', status: 'ready', message: 'Agent ready'});
-  }, 350);
-}
-
-function consumeAgentLine(line) {
-  if (!line.trim()) return;
-  try {
-    const event = JSON.parse(line);
-    if (event.type === 'session') activeSessionId = event.session?.active_session_id || activeSessionId;
-    broadcast(event);
-    if (event.type === 'session') {
-      readSessionState(repoRoot).then((state) => broadcast({type: 'sessions_changed', ...state}));
-    }
-  } catch {
-    broadcast({type: 'terminal', stream: 'stdout', line});
-  }
-}
-
 function openEventStream(request, response) {
   response.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -229,7 +174,7 @@ function openEventStream(request, response) {
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no',
   });
-  response.write(`data: ${JSON.stringify({type: 'bridge_status', status: agentProcess ? 'ready' : 'idle', message: agentProcess ? 'Agent connected' : 'Agent idle'})}\n\n`);
+  response.write(': connected\n\n');
   subscribers.add(response);
   const heartbeat = setInterval(() => response.write(': keepalive\n\n'), 15_000);
   request.on('close', () => {
@@ -238,22 +183,9 @@ function openEventStream(request, response) {
   });
 }
 
-function broadcast(event) {
+function send(event) {
   const payload = `data: ${JSON.stringify(event)}\n\n`;
   for (const subscriber of subscribers) subscriber.write(payload);
-}
-
-function stopAgent(reason) {
-  if (!agentProcess) return;
-  const child = agentProcess;
-  agentProcess = null;
-  child.kill('SIGTERM');
-  const message = reason === 'switch'
-    ? 'Switching workspace'
-    : reason === 'config'
-      ? 'Configuration updated'
-      : 'Generation stopped';
-  broadcast({type: 'bridge_status', status: 'stopped', message});
 }
 
 function agentCommand() {
@@ -331,7 +263,7 @@ async function serveProductionApp(response, pathname) {
 }
 
 function shutdown() {
-  stopAgent('shutdown');
+  agents.stopAll('Server stopped');
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1_000).unref();
 }

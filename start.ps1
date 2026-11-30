@@ -52,6 +52,14 @@ Set-Default 'AIMAX_PLANNING_LLM_TIMEOUT_SECONDS' '1800'
 Set-Default 'AIMAX_LLM_REQUEST_TIMEOUT_SECONDS' '1800'
 Set-Default 'AIMAX_NARRATIVE_STEP_TIMEOUT_SECONDS' '3600'
 
+$webHost = if ($env:AIMAX_WEB_HOST) { $env:AIMAX_WEB_HOST } else { '127.0.0.1' }
+$webPort = if ($env:AIMAX_WEB_PORT) { $env:AIMAX_WEB_PORT } else { '4173' }
+if (Test-Url "http://${webHost}:${webPort}/api/health") {
+    Write-Host "AiMax 已经在运行：http://${webHost}:${webPort}  直接在浏览器里打开即可。" -ForegroundColor Green
+    Write-Host '如果想重新启动，请先关掉正在运行的那个（在它的窗口按 Ctrl+C），再运行本脚本。'
+    exit 0
+}
+
 # 选择“大脑”：由谁来写故事、剧本和分镜。选本机的智能体命令行时，用的是它自己的账号和模型；
 # 看图挑参考图的步骤这些命令行做不了，仍然交给 agent.local.yaml 里配置的模型（Ollama）。
 $brains = @(
@@ -71,9 +79,8 @@ function Test-Brain($Item) {
     return $false
 }
 
-if ($env:AIMAX_LLM_CLI) {
-    $Brain = $env:AIMAX_LLM_CLI
-} elseif ($Brain -eq 'ask') {
+# 每次启动都问一遍（上次的选择会留在这个终端窗口的环境变量里，这里不沿用）；用 -Brain 可以跳过。
+if ($Brain -eq 'ask') {
     if ([Console]::IsInputRedirected) {
         $Brain = 'ollama'
     } else {
@@ -107,7 +114,11 @@ if (-not (Test-Brain $chosen)) {
     Write-Host "$($chosen.Label) 没有安装，找不到命令 $($chosen.Commands[0])。" -ForegroundColor Red
     exit 1
 }
-if ($Brain -ne 'ollama') { $env:AIMAX_LLM_CLI = $Brain }
+if ($Brain -eq 'ollama') {
+    Remove-Item Env:AIMAX_LLM_CLI -ErrorAction SilentlyContinue
+} else {
+    $env:AIMAX_LLM_CLI = $Brain
+}
 Write-Host "大脑：$($chosen.Label)" -ForegroundColor Cyan
 
 # Ollama 没运行就在后台拉起来。它不随本脚本退出，要停止请在任务管理器里结束 ollama。
@@ -131,11 +142,9 @@ if (-not (Test-Url $ollamaUrl)) {
     }
 }
 if (-not (Test-Url 'http://127.0.0.1:8188/system_stats')) {
-    Write-Host '提示：ComfyUI 没有运行（http://127.0.0.1:8188），渲染图像和视频前请先打开它。' -ForegroundColor Yellow
+    Write-Host '提示：ComfyUI 没有响应（http://127.0.0.1:8188）。如果没开，渲染图像和视频前请先打开它；如果它正在渲染，可以忽略这条提示。' -ForegroundColor Yellow
 }
 
-$webHost = if ($env:AIMAX_WEB_HOST) { $env:AIMAX_WEB_HOST } else { '127.0.0.1' }
-$webPort = if ($env:AIMAX_WEB_PORT) { $env:AIMAX_WEB_PORT } else { '4173' }
 Write-Host "正在启动 AiMax：http://${webHost}:${webPort}  （按 Ctrl+C 停止）" -ForegroundColor Green
 
 Set-Location $root

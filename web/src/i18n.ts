@@ -271,6 +271,26 @@ const ZH: Record<string, string> = {
   'These apply to this project. Length is used when planning; the rest when rendering.': '这些设置只对当前项目生效。时长在规划时使用，其余在渲染时使用。',
   'Advanced settings': '高级设置',
   'Name the project and choose how it starts. You then work it out with the agent.': '给项目起个名字并选择起点，之后和智能体一起完成创作。',
+  // Resuming interrupted work
+  'Continue creating': '继续创作',
+  'Continue planning this project from where it stopped. Reuse what is already saved; do not start a new project.': '从上次停下的地方继续规划这个项目。沿用已经保存的内容，不要新建项目。',
+  'This project was stopped partway. Everything generated so far is kept.': '这个项目上次进行到一半被中断了，已经生成的内容都保留着。',
+  Continue: '继续',
+  'Stopped before it finished': '尚未完成就被中断',
+  'Pick up where you left off': '接着上次继续',
+  'This project already has work in it. The steps above show how far it got; use the button at their end to continue, or open Artifacts to review it.': '这个项目里已经有内容了。上方的步骤显示它进行到了哪一步；点步骤条末尾的按钮继续，或者打开“产物”查看已有内容。',
+  // Background tasks
+  Tasks: '任务',
+  Queued: '排队中',
+  Working: '进行中',
+  'Queued · {n} ahead in line': '排队中 · 前面还有 {n} 个任务',
+  'Queued · starts when a running task finishes': '排队中 · 有任务跑完就开始',
+  'Waiting · position {n}': '等待中 · 第 {n} 位',
+  Open: '打开',
+  Stop: '停止',
+  'Projects keep working in the background. Up to {n} tasks run at once; the rest wait in line.': '项目会在后台继续运行。最多同时进行 {n} 个任务，其余的排队等待。',
+  'Nothing is running.': '没有正在进行的任务。',
+  'Nothing is waiting.': '没有排队的任务。',
 };
 
 const JA: Record<string, string> = {
@@ -539,6 +559,26 @@ const JA: Record<string, string> = {
   'These apply to this project. Length is used when planning; the rest when rendering.': 'これらはこのプロジェクトにのみ適用されます。長さは計画時、その他はレンダリング時に使われます。',
   'Advanced settings': '詳細設定',
   'Name the project and choose how it starts. You then work it out with the agent.': 'プロジェクトに名前を付け、始め方を選びます。その後はエージェントと一緒に作り上げます。',
+  // Resuming interrupted work
+  'Continue creating': '創作を続ける',
+  'Continue planning this project from where it stopped. Reuse what is already saved; do not start a new project.': '中断したところからこのプロジェクトの計画を続けてください。保存済みの内容を使い、新しいプロジェクトは作らないでください。',
+  'This project was stopped partway. Everything generated so far is kept.': 'このプロジェクトは途中で中断されました。これまでに生成した内容は保持されています。',
+  Continue: '続ける',
+  'Stopped before it finished': '完了前に中断されました',
+  'Pick up where you left off': '前回の続きから',
+  'This project already has work in it. The steps above show how far it got; use the button at their end to continue, or open Artifacts to review it.': 'このプロジェクトにはすでに内容があります。上のステップで進み具合が分かります。末尾のボタンで続けるか、「成果物」を開いて確認してください。',
+  // Background tasks
+  Tasks: 'タスク',
+  Queued: '待機中',
+  Working: '作業中',
+  'Queued · {n} ahead in line': '待機中 · 前に {n} 件',
+  'Queued · starts when a running task finishes': '待機中 · 実行中のタスクが終わり次第開始',
+  'Waiting · position {n}': '待機中 · {n} 番目',
+  Open: '開く',
+  Stop: '停止',
+  'Projects keep working in the background. Up to {n} tasks run at once; the rest wait in line.': 'プロジェクトはバックグラウンドで動き続けます。同時に実行できるのは {n} 件までで、残りは順番を待ちます。',
+  'Nothing is running.': '実行中のタスクはありません。',
+  'Nothing is waiting.': '待機中のタスクはありません。',
 };
 
 /** Every language the UI offers, with the name shown in the language menu. */

@@ -51,8 +51,21 @@ export type Message = {
   stage?: string;
 };
 
+/** A message a project's agent is working on, or waiting in line to work on. */
+export type Task = {
+  sessionId: string;
+  state: 'running' | 'queued';
+  text: string;
+  since: string;
+  tool: string;
+  progress: string;
+};
+
 export type AgentEvent = {
   type?: string;
+  seq?: number;
+  sessionId?: string;
+  tasks?: Task[];
   turn_id?: string;
   delta?: string;
   message?: string;

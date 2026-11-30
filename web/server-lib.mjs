@@ -50,7 +50,8 @@ export async function readSessionHistory(repoRoot, sessionId) {
   assertSessionId(sessionId);
   const logPath = path.join(repoRoot, '.aimax', 'logs', 'loop_history.jsonl');
   try {
-    const lines = (await readFile(logPath, 'utf8')).split(/\r?\n/).filter(Boolean);
+    // A project whose only turn was cut short has no agent history yet.
+    const lines = (await readFile(logPath, 'utf8').catch(() => '')).split(/\r?\n/).filter(Boolean);
     const messages = [];
     for (const line of lines) {
       let record;
@@ -89,10 +90,48 @@ export async function readSessionHistory(repoRoot, sessionId) {
         });
       }
     }
-    return messages.slice(-120);
+    return (await withInterruptedTurns(repoRoot, sessionId, messages)).slice(-120);
   } catch {
     return [];
   }
+}
+
+/** Add the turns that were cut short (noted by the web server) at their place in time. */
+async function withInterruptedTurns(repoRoot, sessionId, messages) {
+  let lines;
+  try {
+    lines = (await readFile(path.join(repoRoot, '.aimax', 'logs', 'interrupted_turns.jsonl'), 'utf8')).split(/\r?\n/).filter(Boolean);
+  } catch {
+    return messages;
+  }
+  const merged = [...messages];
+  lines.forEach((line, index) => {
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (record.session_id !== sessionId || !record.raw_user_input) return;
+    const createdAt = String(record.created_at || '');
+    merged.push(
+      {id: `interrupted-${index}-user`, role: 'user', text: displayUserInput(record.raw_user_input), createdAt},
+      {
+        id: `interrupted-${index}-activity`,
+        role: 'activity',
+        text: String(record.last_progress || 'Stopped before it finished'),
+        tool: String(record.tool || 'runtime'),
+        status: 'error',
+        stage: 'interrupted',
+        createdAt,
+      },
+    );
+  });
+  // A stable sort keeps each turn's own messages in order.
+  return merged
+    .map((message, index) => ({message, index}))
+    .sort((left, right) => left.message.createdAt.localeCompare(right.message.createdAt) || left.index - right.index)
+    .map((entry) => entry.message);
 }
 
 export async function storeWorkspaceUpload(repoRoot, sessionId, fileName, data) {

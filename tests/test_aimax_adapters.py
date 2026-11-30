@@ -272,6 +272,57 @@ class AiMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(index.active()["session_id"], record["session_id"])
 
 
+    async def test_script_project_continues_in_script_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index = SessionIndex(tmp)
+            record = index.create(idea="INT. LAB - NIGHT\nA robot wakes.", style="noir")
+            script_dir = index.working_dir(record["session_id"]) / "script2video"
+            (script_dir / "script.txt").write_text("INT. LAB - NIGHT\nA robot wakes.", encoding="utf-8")
+            adapter = AiMaxAdapters(Path(tmp), index)
+            seen = {}
+
+            class RecordingScriptPipeline(FakeScriptPipeline):
+                async def plan_text_artifacts(self, script, user_requirement, style, characters=None, progress=None, quiet=False):
+                    seen["script"] = script
+                    return await super().plan_text_artifacts(script, user_requirement, style, characters, progress, quiet)
+
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
+                 patch("agent_runtime.aimax_adapters.Script2VideoPipeline", RecordingScriptPipeline):
+                result = await adapter.aimax_narrative_planning({"session_id": record["session_id"]})
+            self.assertTrue(result.ok, result.content)
+            self.assertEqual(seen["script"], "INT. LAB - NIGHT\nA robot wakes.")
+            self.assertTrue((script_dir / "storyboard.json").is_file())
+            self.assertFalse((index.working_dir(record["session_id"]) / "idea2video" / "story.txt").exists())
+
+    async def test_a_path_to_the_saved_source_means_continue_not_a_new_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index = SessionIndex(tmp)
+            record = index.create(idea="INT. LAB - NIGHT\nA robot wakes.")
+            session_id = record["session_id"]
+            script_dir = index.working_dir(session_id) / "script2video"
+            (script_dir / "script.txt").write_text("INT. LAB - NIGHT\nA robot wakes.", encoding="utf-8")
+            adapter = AiMaxAdapters(Path(tmp), index)
+            seen = []
+
+            class RecordingScriptPipeline(FakeScriptPipeline):
+                async def plan_text_artifacts(self, script, user_requirement, style, characters=None, progress=None, quiet=False):
+                    seen.append(script)
+                    return await super().plan_text_artifacts(script, user_requirement, style, characters, progress, quiet)
+
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
+                 patch("agent_runtime.aimax_adapters.Script2VideoPipeline", RecordingScriptPipeline):
+                for source in ("script2video/script.txt", f".working_dir/{session_id}/script2video/script.txt"):
+                    result = await adapter.aimax_narrative_planning({"session_id": session_id, "script": source})
+                    self.assertTrue(result.ok, result.content)
+                    self.assertEqual(json.loads(result.content)["session_id"], session_id)
+            self.assertEqual(seen, ["INT. LAB - NIGHT\nA robot wakes."] * 2)
+            self.assertEqual(list(index.load()["sessions"]), [session_id])
+            # Text that merely looks short is still a real source.
+            self.assertFalse(adapter._names_saved_source(session_id, "A robot wakes."))
+            self.assertFalse(adapter._names_saved_source(session_id, "../../configs/agent.local.yaml"))
+
     async def test_active_session_continuation_preserves_existing_style(self):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
