@@ -68,12 +68,13 @@ web = "aimax_package/app/web"
 [tool.hatch.build.targets.wheel.force-include]
 "main_agent.py" = "aimax_package/app/main_agent.py"
 "main_mcp.py" = "aimax_package/app/main_mcp.py"
+"main_webjob.py" = "aimax_package/app/main_webjob.py"
 
 [tool.hatch.build.targets.sdist]
 only-include = [
     "pyproject.toml", "readme.md", "README_ZH.md", "LICENSE", "cli_entrypoints",
     "agent_runtime", "agents", "interfaces", "pipelines", "tools", "utils",
-    "main_agent.py", "main_mcp.py", "prompts/agent.md", "prompts/workflow.md",
+    "main_agent.py", "main_mcp.py", "main_webjob.py", "prompts/agent.md", "prompts/workflow.md",
     "configs/agent.example.yaml", "configs/comfyui", "assets/aimax.png", "ui", "web",
     "integrations", ".agents/plugins/marketplace.json",
 ]

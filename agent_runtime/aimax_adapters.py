@@ -21,6 +21,7 @@ from agents.scene_extractor import SceneExtractor
 from pipelines.novel2movie_pipeline import Novel2MoviePipeline
 from pipelines.idea2video_pipeline import Idea2VideoPipeline
 from pipelines.script2video_pipeline import Script2VideoPipeline
+from tools.image_enhancer import EnhancedImageGenerator
 from tools.image_generator_comfyui import ImageGeneratorComfyUI
 from tools.image_generator_nanobanana_yunwu_api import ImageGeneratorNanobananaYunwuAPI
 from tools.image_generator_openrouter_api import ImageGeneratorOpenRouterAPI
@@ -29,7 +30,8 @@ from tools.video_generator_comfyui import VideoGeneratorComfyUI
 from tools.video_generator_openrouter_api import VideoGeneratorOpenRouterAPI
 from tools.video_generator_veo_yunwu_api import VideoGeneratorVeoYunwuAPI
 
-from .config import api_provider_from_base_url, comfyui_options,embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, image_provider, llm_api_key, llm_base_url, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
+from .cli_chat_model import CliChatModel
+from .config import api_provider_from_base_url, comfyui_options, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, image_provider, llm_api_key, llm_base_url, llm_cli_command, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
 from .models import ToolResult
 from .config import image_num_candidates
 from utils.image_selection import DEFAULT_IMAGE_CANDIDATES
@@ -562,6 +564,15 @@ def _pipeline_progress(runtime: ToolRuntimeContext | None, session_id: str, *, s
 
 
 def _build_chat_model() -> Any:
+    command = llm_cli_command()
+    if command:
+        # The CLI cannot see images, so image-bearing calls go to the API model when one is configured.
+        fallback = _build_api_chat_model() if llm_api_key() else None
+        return CliChatModel(command=command, timeout_seconds=_llm_request_timeout_seconds(), vision_fallback=fallback)
+    return _build_api_chat_model()
+
+
+def _build_api_chat_model() -> Any:
     api_key = llm_api_key()
     if not api_key:
         raise RuntimeError("AIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for narrative planning")
@@ -583,7 +594,14 @@ def _comfyui_generator(cls: Any, section: str) -> Any:
     return cls(**{key: value for key, value in options.items() if value != ""})
 
 
-def _build_image_generator() -> ImageGeneratorNanobananaYunwuAPI | ImageGeneratorOpenRouterAPI | ImageGeneratorComfyUI:
+def _build_image_generator() -> Any:
+    generator = _build_plain_image_generator()
+    if os.environ.get("AIMAX_IMAGE_ENHANCE", "").strip().lower() in {"1", "true", "yes", "on"}:
+        return EnhancedImageGenerator(generator)
+    return generator
+
+
+def _build_plain_image_generator() -> ImageGeneratorNanobananaYunwuAPI | ImageGeneratorOpenRouterAPI | ImageGeneratorComfyUI:
     if image_provider() == "comfyui":
         return _comfyui_generator(ImageGeneratorComfyUI, "image")
     api_key = image_api_key()

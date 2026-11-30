@@ -49,9 +49,8 @@ def install_client(workspace: Path, client: str) -> None:
         dirs_exist_ok=True,
         ignore=shutil.ignore_patterns("node_modules", "dist"),
     )
-    subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=destination, check=True)
-    if client == "web":
-        subprocess.run([npm, "run", "build"], cwd=destination, check=True)
+    if client == "tui":  # the Web UI has no npm dependencies and no build step
+        subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=destination, check=True)
 
 
 def main() -> int:
@@ -86,7 +85,7 @@ def main() -> int:
             if args.command == "tui" and extra[:1] in (["-h"], ["--help"]):
                 print("Usage: aimax tui [new | resume [SESSION_ID] | --new-session | --session SESSION_ID]")
                 return 0
-            marker = destination / ("node_modules/tsx/package.json" if args.command == "tui" else "dist/index.html")
+            marker = destination / ("node_modules/tsx/package.json" if args.command == "tui" else "server.mjs")
             if not marker.is_file():
                 raise RuntimeError(f"Run 'aimax ui-install {args.command}' in this workspace first.")
             env = {

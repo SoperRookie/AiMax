@@ -132,11 +132,10 @@ uv run python main_agent.py --jsonl              # 每行输出一个 JSON 事�
 
 ```bash
 cd web
-npm run dev                        # 开发模式
-npm run build && npm run start     # 构建后以生产模式运行
+npm run dev                        # 即 node server.mjs,无需安装依赖
 ```
 
-默认地址是 http://127.0.0.1:4173,可用 `AIMAX_WEB_HOST` 和 `AIMAX_WEB_PORT` 修改。在 Git Bash 里也可以用 `./aimax web` 和 `./aimax web start`。
+默认地址是 http://127.0.0.1:4173,可用 `AIMAX_WEB_HOST` 和 `AIMAX_WEB_PORT` 修改。在 Git Bash 里也可以用 `./aimax web`,在 PowerShell 里用 `.\start.ps1`。
 
 ### 直跑管线
 
@@ -182,22 +181,19 @@ uv run pytest                                        # 全部 Python 测试
 uv run pytest tests/test_agent_loop.py               # 单个文件
 uv run pytest tests/test_agent_loop.py -k <测试名>    # 单个测试
 npm --prefix ui test                                 # 终端界面测试
-npm --prefix web test                                # Web 界面测试(vitest)
+npm --prefix web test                                # Web 界面测试(node --test)
 ```
 
 ## Windows 注意事项与常见问题
 
-在 Windows 上有三件事和其他平台不同:
+在 Windows 上有一件事和其他平台不同:
 
-- `./aimax` 是 bash 脚本,只能在 Git Bash 里运行,PowerShell 里用不了。`uv run python ...` 和 `npm ...` 命令在 PowerShell 里正常。
-- `uv run pytest` 会有 2 个测试失败,属于平台问题:`test_concurrent_creates_do_not_lose_sessions` 和 `test_todo_write_then_read_persists_items_and_logs`。
-- 会话索引的文件锁依赖 `fcntl`,Windows 上不生效。不要在同一个工作区同时开多个智能体进程,否则 `.aimax/sessions.json` 可能丢数据。
+- `./aimax` 是 bash 脚本,只能在 Git Bash 里运行,PowerShell 里用不了。`uv run python ...` 和 `npm ...` 命令在 PowerShell 里正常;启动 Web 界面可以直接用 `.\start.ps1`。
 
 | 现象 | 原因与处理 |
 | --- | --- |
 | `error: ui dependencies are missing` | 没装终端界面依赖,执行 `npm --prefix ui ci` |
 | `error: web dependencies are missing` | 没装 Web 依赖,在 `web/` 下执行 `npm install` |
-| `error: web build is missing` | `./aimax web start` 前需先在 `web/` 下执行 `npm run build` |
 | 智能体启动正常但调用模型报鉴权错误 | `configs/agent.local.yaml` 不存在或 `api_key` 为空;文件缺失时不会报错,而是静默使用内置默认地址 |
 | 渲染时找不到图像或视频实现 | `image`/`video` 的 `base_url` 域名不是 `openrouter.ai` 或 `yunwu.ai` |
 | 智能体提示 `run_shell is disabled` | 该工具默认关闭,需要时设置 `AIMAX_ENABLE_RUN_SHELL=1` |

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目简介
 
-AiMax（PyPI 包名 `aimax`，v1.2.0）：一个智能体式视频生成框架。它把一个创意、一份剧本或一段小说文本，通过串联 LLM 规划智能体、图像生成（关键帧/角色肖像）、视频生成（逐镜头片段）和最终合成，变成成片。Python 3.12+，用 `uv` 管理；另有两个 Node.js 前端（终端界面和 Web 界面）驱动同一个 Python 智能体。
+AiMax（PyPI 包名 `aimax`，v1.2.0）：一个智能体式视频生成框架。它把一个创意、一份剧本或一段小说文本，通过串联 LLM 规划智能体、图像生成（关键帧/角色肖像）、视频生成（逐镜头片段）和最终合成，变成成片。Python 3.12+，用 `uv` 管理；另有两个 Node.js 前端：终端界面驱动 Python 智能体，Web 界面直接跑“创意转视频”管线。
 
 ## 本仓库的 Git 约定
 
@@ -28,10 +28,7 @@ uv run python main_mcp.py                 # MCP stdio 服务；需要额外依�
 
 测试是 `unittest` 风格的类，通过 pytest 运行；没有 `conftest.py`，测试使用假的 LLM/生成器，不发起网络请求。项目没有配置 linter 或格式化工具。
 
-在 Windows 上有 2 个测试会失败，属于平台问题而非回归：
-
-- `tests/test_robustness.py::TestSessionIndexDurability::test_concurrent_creates_do_not_lose_sessions` —— `SessionIndex._locked()` 依赖 `fcntl`，Windows 上没有这个模块，锁退化为空操作，并发写 `sessions.json` 会丢数据或抛 `PermissionError`。这是真实的功能缺陷，不只是测试问题。
-- `tests/test_agent_tools.py::ToolRegistryTests::test_todo_write_then_read_persists_items_and_logs` —— 测试里 `read_text()` 没指定编码，在中文 Windows（GBK）下读 UTF-8 文件失败。读写文本文件时一律显式写 `encoding="utf-8"`。
+读写文本文件时一律显式写 `encoding="utf-8"`，否则在中文 Windows（GBK）下会读坏 UTF-8 文件。需要文件锁时用 `agent_runtime/file_lock.py`，不要直接用 `fcntl`（Windows 上没有）；注意 Windows 的锁属于加锁的进程，子进程继承不到，`mcp_jobs.py` 因此让工作进程自己去拿锁。
 
 终端界面（`ui/`，Ink + tsx，无构建步骤）：
 
@@ -41,13 +38,11 @@ npm --prefix ui test          # 用 tsx 运行各个 *.test.ts
 ./aimax tui [new | resume [<session_id>]]
 ```
 
-Web 界面（`web/`，Vite + React，Node 服务在 `server.mjs`）：
+Web 界面（`web/`，原生 HTML/CSS/JS，无 npm 依赖、无构建步骤，Node 服务在 `server.mjs`）：
 
 ```bash
-cd web && npm install
-npm run dev        # http://127.0.0.1:4173（可用 AIMAX_WEB_HOST / AIMAX_WEB_PORT 修改）
-npm run build && npm run start
-npm test           # vitest
+node web/server.mjs      # http://127.0.0.1:4173（可用 AIMAX_WEB_HOST / AIMAX_WEB_PORT 修改）；Windows 上可用 .\start.ps1
+npm --prefix web test    # node --test
 ```
 
 仓库根目录的 `./aimax` 是面向源码检出的 bash 启动脚本（`tui`、`web`、`web start`），在 Windows 上需用 Git Bash 运行。安装后的 `aimax` 命令是另一个程序：`cli_entrypoints/aimax_cli.py`（`init`、`ui-install`、`agent`、`mcp`、`tui`、`web`）。
@@ -94,7 +89,11 @@ npm test           # vitest
 
 ### 前端与 MCP
 
-两个前端都不包含工作流逻辑。它们都以子进程方式启动 `main_agent.py --jsonl --stdin-repl`，把用户输入写入其 stdin，并渲染 stdout 输出的 JSONL 事件流。因此，管线代码往 stdout 打印的任何内容都会破坏这个协议——适配器会重定向管线输出（`_suppress_pipeline_output`），改用进度回调上报。`AIMAX_AGENT_COMMAND`、`AIMAX_PYTHON_CMD`、`AIMAX_UV_CMD`、`AIMAX_AGENT_ENTRY` 和 `AIMAX_WORKSPACE_ROOT` 控制子进程的启动方式。
+终端界面不包含工作流逻辑：它以子进程方式启动 `main_agent.py --jsonl --stdin-repl`，把用户输入写入其 stdin，并渲染 stdout 输出的 JSONL 事件流。因此，管线代码往 stdout 打印的任何内容都会破坏这个协议——适配器会重定向管线输出（`_suppress_pipeline_output`），改用进度回调上报。`AIMAX_AGENT_COMMAND`、`AIMAX_PYTHON_CMD`、`AIMAX_UV_CMD`、`AIMAX_AGENT_ENTRY` 和 `AIMAX_WORKSPACE_ROOT` 控制子进程的启动方式。
+
+Web 界面的主功能是一个“创意转视频”表单（布局和功能沿用 ViMax_Webui），不经过对话智能体：`web/server.mjs` 每次只跑一个任务，任务就是 `main_webjob.py`——直接调用适配器先规划再渲染，同样以 JSONL 往 stdout 报进度。项目就是会话，产物仍在 `.working_dir/<session_id>/` 下，对已有项目再次生成即断点续跑。表单的高级设置（视频时长、图像增强、语音合成）都由 `main_webjob.py` 落实，分别对应 `AIMAX_VIDEO_PARAMS`、`tools/image_enhancer.py` 和 `utils/voiceover.py`。页面另有“智能体对话”标签页（`web/chat.mjs`，和终端界面一样驱动 `main_agent.py`）和“产物库”标签页。页面里所有来自文件名、日志、模型输出的文本都用 `textContent` 写入，不要改成拼接 HTML。
+
+规划用的文本模型可以换成本机的智能体命令行（`llm.cli` 或环境变量 `AIMAX_LLM_CLI`，见 `agent_runtime/cli_chat_model.py`）；它只替换管线里的规划模型，对话智能体需要工具调用，仍然走 `llm` 的接口配置。
 
 `main_mcp.py` 通过 stdio 提供 `aimax_plan`、`aimax_render`、`aimax_status`、`aimax_agent`（见 `agent_runtime/mcp_server.py`）。实际工作在一个分离的工作进程中运行（`main_mcp.py --worker <job_id>`，见 `agent_runtime/mcp_jobs.py`），客户端断开后仍会继续；每个工作区同一时间只能有一个任务。`integrations/aimax/` 存放 Codex / Claude Code 的插件清单。
 

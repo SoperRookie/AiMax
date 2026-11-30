@@ -1,14 +1,269 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#faf9f7" />
-    <link rel="icon" type="image/svg+xml" href="/aimax-dark.svg?v=2" />
-    <title>AiMax Workspace</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0a0c16">
+  <title>AiMax · 创意转视频</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <defs>
+    <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m4 18 5-5 4 4 3-3 4 4"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.500L20 16"/><path d="M20 20v-4h-4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.500v15l12-7.500z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.500 10.900c.6.500 1 1.200 1 2.100h5c0-.900.4-1.600 1-2.100A6 6 0 0 0 12 3z"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3-7z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+    <symbol id="i-inbox"viewBox="0 0 24 24"><path d="M3 13 6 5h12l3 8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 13h5l1 3h6l1-3h5"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark"><svg><use href="#i-film"/></svg></span>
+      <div>
+        <h1>AiMax</h1>
+        <p>将创意转化为生动的视频故事</p>
+      </div>
+    </div>
+    <div class="status" id="status" data-state="idle">
+      <span class="status-dot"></span>
+      <span id="statusText">就绪</span>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="panel side-left">
+      <section class="block">
+        <header class="block-head">
+          <h2><svg><use href="#i-folder"/></svg>当前项目</h2>
+        </header>
+        <div class="block-body">
+          <div class="current-project" id="currentProject">
+            <strong id="currentProjectName">新项目</strong>
+            <small id="currentProjectHint">填写创意后点击“开始生成”</small>
+          </div>
+          <label class="field-label" for="projectName">新项目名称（可选）</label>
+          <div class="input-row">
+            <input id="projectName" type="text" maxlength="64" placeholder="留空则自动命名" autocomplete="off">
+            <button class="icon-btn" id="newProjectBtn" type="button" title="新建项目"><svg><use href="#i-plus"/></svg></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="block grow">
+        <header class="block-head">
+          <h2><svg><use href="#i-inbox"/></svg>历史项目</h2>
+          <button class="icon-btn" id="refreshProjectsBtn" type="button" title="刷新"><svg><use href="#i-refresh"/></svg></button>
+        </header>
+        <div class="block-body scroll" id="projectList"></div>
+      </section>
+
+      <section class="block grow">
+        <header class="block-head">
+          <h2><svg><use href="#i-file"/></svg>文件结构</h2>
+          <button class="icon-btn" id="refreshFilesBtn" type="button" title="刷新文件"><svg><use href="#i-refresh"/></svg></button>
+        </header>
+        <div class="block-body scroll" id="fileTree"></div>
+      </section>
+    </aside>
+
+    <main class="panel center">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" type="button" role="tab" data-tab="creative"><svg><use href="#i-bulb"/></svg>创意输入</button>
+        <button class="tab" type="button" role="tab" data-tab="chat"><svg><use href="#i-chat"/></svg>智能体对话</button>
+        <button class="tab" type="button" role="tab" data-tab="library"><svg><use href="#i-image"/></svg>产物库<span class="badge" id="libraryCount">0</span></button>
+        <button class="tab" type="button" role="tab" data-tab="logs"><svg><use href="#i-terminal"/></svg>生成日志<span class="badge" id="logCount">0</span></button>
+      </nav>
+
+      <section class="tab-pane active" id="tab-creative">
+        <div class="form scroll">
+          <div class="form-section">
+            <div class="form-head">
+              <label for="idea">创意描述</label>
+              <span class="muted" id="ideaCount">0 字</span>
+            </div>
+            <textarea id="idea" rows="9" maxlength="20000" placeholder="用几句话描述你想要的视频：谁、在哪里、发生了什么……"></textarea>
+          </div>
+          <div class="form-columns">
+            <div class="form-section">
+              <div class="form-head"><label for="requirement">用户要求</label></div>
+              <textarea id="requirement" rows="5" placeholder="受众、场景数量、镜头数量等具体要求"></textarea>
+              <p class="hint">本地渲染每个镜头要几分钟，镜头越少出片越快。</p>
+            </div>
+            <div class="form-section">
+              <div class="form-head"><label for="style">风格设定</label></div>
+              <input id="style" type="text" placeholder="例如：电影感、写实、暖色调">
+              <div class="presets" id="stylePresets">
+                <button type="button" data-style="生动、温暖、充满童趣的探险风格">童趣探险</button>
+                <button type="button" data-style="电影感、史诗级、宏伟壮观">电影史诗</button>
+                <button type="button" data-style="简约、现代、科技感">现代科技</button>
+                <button type="button" data-style="水墨、留白、东方古典意境">东方水墨</button>
+                <button type="button" data-style="赛博朋克、霓虹、雨夜都市">赛博朋克</button>
+              </div>
+            </div>
+          </div>
+          <div class="form-section">
+            <div class="form-head"><label><svg><use href="#i-sliders"/></svg>高级设置</label></div>
+            <div class="advanced">
+              <label class="check" title="每张图多跑一遍细化，线条和纹理更清晰，出图时间约翻倍">
+                <input type="checkbox" id="enhanceImages">启用图像增强
+              </label>
+              <label class="check" title="用系统自带的语音朗读剧本里的台词，合成到成片里">
+                <input type="checkbox" id="enableVoice">启用语音合成
+              </label>
+              <div class="duration">
+                <span>视频时长</span>
+                <div class="segmented" id="duration" role="radiogroup" aria-label="视频时长">
+                  <button type="button" role="radio" data-minutes="0" class="active" aria-checked="true">自动</button>
+                  <button type="button" role="radio" data-minutes="1" aria-checked="false">1 分钟</button>
+                  <button type="button" role="radio" data-minutes="3" aria-checked="false">3 分钟</button>
+                  <button type="button" role="radio" data-minutes="5" aria-checked="false">5 分钟</button>
+                  <button type="button" role="radio" data-minutes="8" aria-checked="false">8 分钟</button>
+                  <button type="button" role="radio" data-minutes="10" aria-checked="false">10 分钟</button>
+                </div>
+                <div class="duration-slider">
+                  <input type="range" id="durationSeconds" min="0" max="600" step="5" value="0" aria-label="视频时长（秒）">
+                  <b id="durationValue">自动</b>
+                </div>
+                <span class="muted" id="durationHint"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <footer class="actions">
+          <button class="btn ghost" id="exampleBtn" type="button">填入示例</button>
+          <button class="btn ghost" id="clearBtn" type="button"><svg><use href="#i-trash"/></svg>清空</button>
+          <span class="spacer"></span>
+          <button class="btn danger" id="stopBtn" type="button" hidden><svg><use href="#i-stop"/></svg>停止</button>
+          <button class="btn primary" id="generateBtn" type="button"><svg><use href="#i-play"/></svg><span>开始生成</span></button>
+        </footer>
+      </section>
+
+      <section class="tab-pane" id="tab-chat">
+        <div class="chat-view scroll" id="chatView"></div>
+        <footer class="composer">
+          <textarea id="chatInput" rows="2" placeholder="和智能体聊创意、让它规划或修改分镜……  Enter 发送，Shift+Enter 换行"></textarea>
+          <button class="btn danger" id="chatStopBtn" type="button" hidden><svg><use href="#i-stop"/></svg>停止</button>
+          <button class="btn primary" id="chatSendBtn" type="button"><svg><use href="#i-send"/></svg><span>发送</span></button>
+        </footer>
+      </section>
+
+      <section class="tab-pane" id="tab-library">
+        <div class="library scroll" id="library"></div>
+      </section>
+
+      <section class="tab-pane" id="tab-logs">
+        <div class="log-toolbar">
+          <button class="btn small" id="clearLogsBtn" type="button"><svg><use href="#i-trash"/></svg>清空</button>
+          <button class="btn small" id="pauseLogsBtn" type="button"><svg><use href="#i-pause"/></svg><span>暂停</span></button>
+          <button class="btn small" id="exportLogsBtn" type="button"><svg><use href="#i-download"/></svg>导出</button>
+          <button class="btn small" id="copyLogsBtn" type="button"><svg><use href="#i-copy"/></svg><span>复制</span></button>
+          <span class="spacer"></span>
+          <select id="logFilter" aria-label="筛选日志">
+            <option value="all">全部日志</option>
+            <option value="info">信息</option>
+            <option value="success">成功</option>
+            <option value="warning">警告</option>
+            <option value="error">错误</option>
+          </select>
+        </div>
+        <div class="log-view scroll" id="logView"></div>
+        <footer class="log-footer">
+          <span id="logStats">共 0 条日志</span>
+          <label class="check"><input type="checkbox" id="autoScroll" checked>自动滚动</label>
+        </footer>
+      </section>
+    </main>
+
+    <aside class="panel side-right">
+      <section class="block">
+        <header class="block-head">
+          <h2><svg><use href="#i-video"/></svg>视频预览</h2>
+          <div class="head-actions">
+            <button class="icon-btn" id="refreshPreviewBtn" type="button" title="刷新预览"><svg><use href="#i-refresh"/></svg></button>
+            <button class="icon-btn" id="fullscreenBtn" type="button" title="全屏"><svg><use href="#i-expand"/></svg></button>
+          </div>
+        </header>
+        <div class="player" id="player"></div>
+      </section>
+
+      <section class="block grow">
+        <header class="block-head">
+          <h2><svg><use href="#i-chart"/></svg>项目统计</h2>
+        </header>
+        <div class="block-body scroll">
+          <div class="stats">
+            <div class="stat"><strong id="statFiles">0</strong><span>文件总数</span></div>
+            <div class="stat"><strong id="statSize">0 B</strong><span>占用空间</span></div>
+            <div class="stat"><strong id="statScenes">0</strong><span>场景数量</span></div>
+            <div class="stat"><strong id="statShots">0</strong><span>镜头数量</span></div>
+          </div>
+          <h3 class="sub-title">生成进度</h3>
+          <ol class="timeline" id="timeline">
+            <li><span class="dot"></span>故事创作</li>
+            <li><span class="dot"></span>角色设计</li>
+            <li><span class="dot"></span>分镜规划</li>
+            <li><span class="dot"></span>视频生成</li>
+          </ol>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <div class="task">
+      <span id="taskText">等待任务开始</span>
+      <div class="bar"><div class="bar-fill" id="taskBar"></div></div>
+      <span class="muted" id="taskElapsed"></span>
+    </div>
+    <div class="system">
+      <span>大脑 <b id="sysBrain">--</b></span>
+      <span>CPU <b id="sysCpu">--</b></span>
+      <span>内存 <b id="sysMemory">--</b></span>
+      <span>磁盘 <b id="sysDisk">--</b></span>
+      <span id="clock">--:--:--</span>
+    </div>
+  </footer>
+</div>
+
+<div class="modal" id="fileModal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalName">
+    <header class="modal-head">
+      <div>
+        <strong id="modalName"></strong>
+        <small class="muted" id="modalSize"></small>
+      </div>
+      <button class="icon-btn" id="modalCloseBtn" type="button" title="关闭"><svg><use href="#i-close"/></svg></button>
+    </header>
+    <div class="modal-body scroll" id="modalBody"></div>
+    <footer class="modal-foot">
+      <a class="btn primary" id="modalDownload" download><svg><use href="#i-download"/></svg>下载文件</a>
+    </footer>
+  </div>
+</div>
+
+<script src="/static/app.js" type="module"></script>
+</body>
 </html>

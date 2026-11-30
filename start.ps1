@@ -1,6 +1,12 @@
-﻿# 在 Windows 上启动 AiMax 的 Web 界面（本地 Ollama + ComfyUI 的配置）。
-# 用法：在仓库根目录运行  .\start.ps1
+﻿# 在 Windows 上启动 AiMax 的 Web 界面（图像和视频走本地 ComfyUI）。
+# 用法：在仓库根目录运行  .\start.ps1            启动时选择由谁来写故事、剧本和分镜
+#                          .\start.ps1 -Brain claude   跳过选择，可选 ollama / claude / cursor / codex / hermes / openclaw
 # 已经设置过的环境变量不会被覆盖，可以先设好再运行来改默认值。
+
+param(
+    [ValidateSet('ask', 'ollama', 'claude', 'cursor', 'codex', 'hermes', 'openclaw')]
+    [string]$Brain = 'ask'
+)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -25,22 +31,79 @@ if (-not (Test-Path $python)) {
     Write-Host '找不到 .venv，请先在仓库根目录运行：uv sync' -ForegroundColor Red
     exit 1
 }
-if (-not (Test-Path (Join-Path $root 'web\node_modules'))) {
-    Write-Host '首次运行，正在安装 Web 界面的依赖...'
-    npm --prefix (Join-Path $root 'web') install
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    Write-Host '找不到 node，请先安装 Node.js。' -ForegroundColor Red
+    exit 1
 }
 
-# 让 Web 服务用项目自己的 Python 环境启动智能体。
+# 让 Web 服务用项目自己的 Python 环境运行生成任务。
 Set-Default 'AIMAX_PYTHON_CMD' $python
 # 避免中文 Windows（GBK）下的编码报错。
 Set-Default 'PYTHONUTF8' '1'
-# 本地模型的上下文长度，让智能体及时压缩历史。
+# 本地模型的上下文长度，让对话智能体及时压缩历史。
 Set-Default 'AIMAX_CONTEXT_WINDOW_TOKENS' '32768'
 # 本地模型比云端慢，而且并发请求要排队，放宽超时（单位：秒）。
 Set-Default 'AIMAX_PLANNING_LLM_TIMEOUT_SECONDS' '1800'
 Set-Default 'AIMAX_LLM_REQUEST_TIMEOUT_SECONDS' '1800'
 Set-Default 'AIMAX_NARRATIVE_STEP_TIMEOUT_SECONDS' '3600'
+
+# 选择“大脑”：由谁来写故事、剧本和分镜。选本机的智能体命令行时，用的是它自己的账号和模型；
+# 看图挑参考图的步骤这些命令行做不了，仍然交给 agent.local.yaml 里配置的模型（Ollama）。
+$brains = @(
+    @{ Key = 'ollama';   Label = '本地 Ollama（按 configsgent.local.yaml）'; Commands = @() },
+    @{ Key = 'claude';   Label = 'Claude Code';      Commands = @('claude') },
+    @{ Key = 'cursor';   Label = 'Cursor';           Commands = @('agent', 'cursor-agent') },
+    @{ Key = 'codex';    Label = 'Codex';            Commands = @('codex') },
+    @{ Key = 'hermes';   Label = 'Hermes（爱马仕）'; Commands = @('hermes') },
+    @{ Key = 'openclaw'; Label = 'OpenClaw（龙虾）'; Commands = @('openclaw') }
+)
+
+function Test-Brain($Item) {
+    if ($Item.Commands.Count -eq 0) { return $true }
+    foreach ($name in $Item.Commands) {
+        if (Get-Command $name -ErrorAction SilentlyContinue) { return $true }
+    }
+    return $false
+}
+
+if ($env:AIMAX_LLM_CLI) {
+    $Brain = $env:AIMAX_LLM_CLI
+} elseif ($Brain -eq 'ask') {
+    if ([Console]::IsInputRedirected) {
+        $Brain = 'ollama'
+    } else {
+        Write-Host ''
+        Write-Host '由谁来写故事、剧本和分镜？'
+        for ($i = 0; $i -lt $brains.Count; $i++) {
+            $mark = if (Test-Brain $brains[$i]) { '' } else { '  [未安装]' }
+            Write-Host ("  {0}. {1}{2}" -f ($i + 1), $brains[$i].Label, $mark)
+        }
+        while ($true) {
+            $answer = Read-Host '输入序号（直接回车选 1）'
+            if (-not $answer) { $answer = '1' }
+            $index = 0
+            if ([int]::TryParse($answer, [ref]$index) -and $index -ge 1 -and $index -le $brains.Count) {
+                $picked = $brains[$index - 1]
+                if (Test-Brain $picked) { $Brain = $picked.Key; break }
+                Write-Host "$($picked.Label) 没有安装，找不到命令 $($picked.Commands[0])。请换一个。" -ForegroundColor Yellow
+            } else {
+                Write-Host "请输入 1 到 $($brains.Count) 之间的序号。" -ForegroundColor Yellow
+            }
+        }
+    }
+}
+
+$chosen = $brains | Where-Object { $_.Key -eq $Brain } | Select-Object -First 1
+if (-not $chosen) {
+    Write-Host "不认识的大脑：$Brain" -ForegroundColor Red
+    exit 1
+}
+if (-not (Test-Brain $chosen)) {
+    Write-Host "$($chosen.Label) 没有安装，找不到命令 $($chosen.Commands[0])。" -ForegroundColor Red
+    exit 1
+}
+if ($Brain -ne 'ollama') { $env:AIMAX_LLM_CLI = $Brain }
+Write-Host "大脑：$($chosen.Label)" -ForegroundColor Cyan
 
 # Ollama 没运行就在后台拉起来。它不随本脚本退出，要停止请在任务管理器里结束 ollama。
 $ollamaUrl = 'http://127.0.0.1:11434/api/tags'
@@ -56,10 +119,10 @@ if (-not (Test-Url $ollamaUrl)) {
         if ($ready) {
             Write-Host 'Ollama 已启动。'
         } else {
-            Write-Host '提示：Ollama 启动后 15 秒内没有响应，对话和规划可能失败。' -ForegroundColor Yellow
+            Write-Host '提示：Ollama 启动后 15 秒内没有响应，用到它的步骤可能失败。' -ForegroundColor Yellow
         }
     } else {
-        Write-Host '提示：找不到 ollama 命令，对话和规划会失败。请先安装并启动 Ollama。' -ForegroundColor Yellow
+        Write-Host '提示：找不到 ollama 命令，用到它的步骤会失败。' -ForegroundColor Yellow
     }
 }
 if (-not (Test-Url 'http://127.0.0.1:8188/system_stats')) {
@@ -71,4 +134,4 @@ $webPort = if ($env:AIMAX_WEB_PORT) { $env:AIMAX_WEB_PORT } else { '4173' }
 Write-Host "正在启动 AiMax：http://${webHost}:${webPort}  （按 Ctrl+C 停止）" -ForegroundColor Green
 
 Set-Location $root
-npm --prefix (Join-Path $root 'web') run dev
+node (Join-Path $root 'web\server.mjs')

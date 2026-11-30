@@ -41,18 +41,7 @@ case "$command" in
       usage >&2
       exit 2
     fi
-    if [[ ! -x "$ROOT/web/node_modules/.bin/vite" ]]; then
-      echo "error: web dependencies are missing. Run: cd $ROOT/web && npm install" >&2
-      exit 2
-    fi
-    if [[ "$web_mode" == "start" ]]; then
-      if [[ ! -f "$ROOT/web/dist/index.html" ]]; then
-        echo "error: web build is missing. Run: cd $ROOT/web && npm run build" >&2
-        exit 2
-      fi
-      exec npm --prefix "$ROOT/web" run start
-    fi
-    exec npm --prefix "$ROOT/web" run dev
+    exec node "$ROOT/web/server.mjs"
     ;;
   tui)
     tui_args=()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -61,6 +62,27 @@ def llm_base_url(workspace_root: str | Path = ".") -> str:
 
 def llm_api_key(workspace_root: str | Path = ".") -> str:
     return config_value("llm", "api_key", ["AIMAX_LLM_API_KEY", "AIMAX_API_KEY"], "", workspace_root)
+
+
+def llm_cli_command(workspace_root: str | Path = ".") -> list[str]:
+    """Command of the local agent CLI to use as the planning model, or [] to use the llm API settings.
+
+    AIMAX_LLM_CLI (a preset name such as "claude") wins, then an explicit
+    ``llm.command`` list, then the ``llm.cli`` preset name.
+    """
+    from .cli_chat_model import preset_command
+
+    model = config_value("llm", "cli_model", ["AIMAX_LLM_CLI_MODEL"], "", workspace_root)
+    if preset := os.environ.get("AIMAX_LLM_CLI", "").strip():
+        return preset_command(preset, model)
+    section = load_agent_config(workspace_root).get("llm", {})
+    section = section if isinstance(section, dict) else {}
+    command = section.get("command")
+    if isinstance(command, list) and command and all(isinstance(item, str) for item in command):
+        return list(command)
+    if isinstance(section.get("cli"), str) and section["cli"].strip():
+        return preset_command(section["cli"], model)
+    return []
 
 
 def image_model(workspace_root: str | Path = ".") -> str:
@@ -172,6 +194,13 @@ def comfyui_options(section: str, workspace_root: str | Path = ".") -> dict[str,
             options[key] = payload[key]
     if isinstance(payload.get("negative_prompt"), str):
         options["negative_prompt"] = payload["negative_prompt"]
-    if isinstance(payload.get("params"), dict):
-        options["params"] = payload["params"]
+    params = dict(payload["params"]) if isinstance(payload.get("params"), dict) else {}
+    try:
+        override = json.loads(os.environ.get(f"{prefix}_PARAMS") or "{}")
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"{prefix}_PARAMS must be a JSON object: {exc}") from exc
+    if isinstance(override, dict):
+        params.update(override)
+    if params:
+        options["params"] = params
     return options

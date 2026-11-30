@@ -311,7 +311,7 @@ npm install
 npm run dev
 ```
 
-Open [http://127.0.0.1:4173](http://127.0.0.1:4173) in your browser. The Web UI supports named projects, agent conversations, slash commands, artifact and render inspection, storyboard previews, file uploads, and provider settings.
+Open [http://127.0.0.1:4173](http://127.0.0.1:4173) in your browser. The Web UI is a single idea-to-video page: enter an idea, requirements and style, then follow live logs, the generated files, and the video preview. Projects can be resumed.
 
 The server binds to `127.0.0.1` by default. When AiMax runs on a remote machine, forward the port from your local computer:
 
