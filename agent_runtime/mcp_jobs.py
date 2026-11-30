@@ -6,17 +6,14 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryFile
 from threading import Thread
 from typing import Any
 from uuid import uuid4
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - checked at the entry point
-    fcntl = None
-
+from . import file_lock
 from .session_index import SessionIndex
 
 JOB_ID = re.compile(r"[a-f0-9]{32}")
@@ -25,12 +22,11 @@ IN_PROGRESS = {"queued", "running"}
 ARTIFACT_LIMIT = 100
 PIPELINES = ("idea2video", "script2video", "novel2video")
 ARTIFACT_SUFFIXES = {".json", ".txt", ".png", ".jpg", ".jpeg", ".webp", ".mp4", ".webm"}
+WORKER_CLAIM_TIMEOUT_SECONDS = 30.0
 
 
 class MCPJobs:
     def __init__(self, workspace: Path, *, worker_entry: Path) -> None:
-        if fcntl is None:
-            raise RuntimeError("local MCP jobs require Linux or macOS.")
         self.workspace = workspace.resolve()
         self.worker_entry = worker_entry
         self.directory = self.workspace / ".aimax" / "mcp-jobs"
@@ -38,6 +34,8 @@ class MCPJobs:
             raise RuntimeError("the MCP job directory must stay inside the workspace.")
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.lock_path = self.directory / "worker.lock"
+        self.start_lock_path = self.directory / "start.lock"
+        self._held_lock: Any = None
         self.sessions = SessionIndex(self.workspace)
 
     def _state_path(self, job_id: str) -> Path:
@@ -52,10 +50,11 @@ class MCPJobs:
         temp.replace(path)
 
     def start(self, operation: str, request: dict[str, Any]) -> dict[str, Any]:
-        with self.lock_path.open("a+", encoding="utf-8") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+        # start.lock serialises starters. It matters where the worker lock cannot be
+        # inherited: there the workspace is briefly unlocked while the worker claims it.
+        with self.start_lock_path.open("a+", encoding="utf-8") as start_lock, self.lock_path.open("a+", encoding="utf-8") as lock:
+            file_lock.lock(start_lock)
+            if not file_lock.try_lock(lock):
                 lock.seek(0)
                 return {"status": "busy", "job_id": lock.read().strip(), "message": "A AiMax MCP job is already running in this workspace."}
             job_id = uuid4().hex
@@ -69,30 +68,56 @@ class MCPJobs:
                 with TemporaryFile() as input_file:
                     input_file.write(json.dumps(request).encode("utf-8"))
                     input_file.seek(0)
-                    # The child inherits the held lock and keeps it after the MCP client exits.
-                    child = subprocess.Popen(
-                        [sys.executable, str(self.worker_entry), "--worker", job_id],
-                        cwd=self.workspace,
-                        stdin=input_file,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        start_new_session=True,
-                        pass_fds=(lock.fileno(),),
-                    )
+                    child = self._spawn_worker(job_id, input_file, lock)
                 Thread(target=child.wait, daemon=True).start()
             except OSError:
                 state.update(status="failed", error="worker_unavailable")
                 self.write(state)
             return state
 
+    def _spawn_worker(self, job_id: str, input_file: Any, lock: Any) -> subprocess.Popen:
+        command = [sys.executable, str(self.worker_entry), "--worker", job_id]
+        options: dict[str, Any] = {"cwd": self.workspace, "stdin": input_file, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        if file_lock.INHERITED_BY_CHILDREN:
+            # The child inherits the held lock and keeps it after the MCP client exits.
+            return subprocess.Popen(command, start_new_session=True, pass_fds=(lock.fileno(),), **options)
+
+        # The lock cannot be handed to the child, so release it and wait for the
+        # worker to take it itself (see claim_worker_lock) before letting go of start.lock.
+        file_lock.unlock(lock)
+        detached = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        try:
+            # Survive a client that kills its process tree through a job object.
+            child = subprocess.Popen(command, creationflags=detached | subprocess.CREATE_BREAKAWAY_FROM_JOB, **options)
+        except OSError:
+            child = subprocess.Popen(command, creationflags=detached, **options)
+        deadline = time.monotonic() + WORKER_CLAIM_TIMEOUT_SECONDS
+        while file_lock.try_lock(lock):
+            file_lock.unlock(lock)
+            if child.poll() is not None or time.monotonic() >= deadline:
+                child.kill()
+                raise OSError("the MCP worker did not take the workspace lock")
+            time.sleep(0.05)
+        return child
+
+    def claim_worker_lock(self) -> bool:
+        """Called by the worker process: make sure it holds the workspace lock until it exits."""
+        if file_lock.INHERITED_BY_CHILDREN:
+            return True
+        handle = self.lock_path.open("a+", encoding="utf-8")
+        if not file_lock.lock(handle, timeout_seconds=WORKER_CLAIM_TIMEOUT_SECONDS):
+            handle.close()
+            return False
+        self._held_lock = handle
+        return True
+
     def _worker_owns(self, job_id: str) -> bool:
         with self.lock_path.open("a+", encoding="utf-8") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                lock.seek(0)
-                return lock.read().strip() == job_id
-            return False
+            if file_lock.try_lock(lock):
+                file_lock.unlock(lock)
+                return False
+            lock.seek(0)
+            return lock.read().strip() == job_id
 
     def read(self, job_id: str) -> dict[str, Any]:
         path = self._state_path(job_id)
@@ -143,6 +168,8 @@ class MCPJobs:
 
 
 def run_worker(jobs: MCPJobs, job_id: str, request: dict[str, Any]) -> int:
+    if not jobs.claim_worker_lock():
+        return 1
     state = jobs.read(job_id)
     if state["status"] != "queued" or not jobs._worker_owns(job_id):
         return 1

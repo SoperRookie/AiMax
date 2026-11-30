@@ -72,7 +72,7 @@ class FakeLLM:
         ])
 
 
-@unittest.skipUnless(Client is not None and os.name == "posix", "requires the MCP extra and a POSIX host")
+@unittest.skipUnless(Client is not None, "requires the MCP extra")
 class TestMCPServer(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -114,6 +114,10 @@ class TestMCPServer(unittest.IsolatedAsyncioTestCase):
             busy = await self.call(client, "aimax_plan", {**inputs, "confirmed": True})
             self.assertEqual(busy["status"], "busy")
             self.assertEqual(busy["job_id"], accepted["job_id"])
+            if os.name == "nt":
+                # This test client puts the server in a kill-on-close job object that
+                # forbids breakaway, so on Windows the worker cannot outlive it.
+                await self.finish(client, accepted["job_id"])
 
         async with Client(self.params) as client:
             planned = await self.finish(client, accepted["job_id"])

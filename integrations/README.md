@@ -1,6 +1,6 @@
 # AiMax with Codex and Claude Code
 
-Connect AiMax to Codex or Claude Code on Linux or macOS with Python 3.12 or newer.
+Connect AiMax to Codex or Claude Code on Linux, macOS or Windows with Python 3.12 or newer.
 
 ## Install
 
@@ -23,6 +23,14 @@ claude mcp add --transport stdio aimax -- aimax mcp --workspace /path/to/workspa
 
 If the client cannot find `aimax`, use the absolute path returned by `command -v aimax`.
 
+To run straight from a source checkout instead (after `uv sync --extra mcp`), point the client at the checkout's interpreter and start it from the workspace:
+
+```bash
+claude mcp add --transport stdio aimax -- /path/to/AiMax/.venv/bin/python /path/to/AiMax/main_mcp.py
+```
+
+On Windows the interpreter is `.venv\Scripts\python.exe`; add `--env PYTHONUTF8=1`.
+
 ## Or load the plugin
 
 - **Codex:** install AiMax from the repository marketplace in the Plugins directory. From the repository root, the CLI equivalent is `codex plugin marketplace add "$PWD"`, then `codex plugin add aimax@aimax-local`. Start a new session after installing.
@@ -37,4 +45,4 @@ The plugin uses the current directory by default. Set `AIMAX_WORKSPACE_ROOT` bef
 - `aimax_status` returns a job's progress, session ID, result, and available artifact paths. You can also look up artifacts directly by session ID.
 - `aimax_agent` delegates one turn to AiMax to discuss ideas, draft a script, or review project documents. Pass the session ID to use an existing project and include any context needed for that turn.
 
-Jobs run in the background and continue if the client disconnects. Use the returned job ID to check the result. Each workspace runs one MCP job at a time.
+Jobs run in the background and continue if the client disconnects. On Windows a client that runs the server inside a kill-on-close job object without breakaway rights (the Python MCP SDK's stdio client does) takes the job down with it; Claude Code does not. Use the returned job ID to check the result. Each workspace runs one MCP job at a time.

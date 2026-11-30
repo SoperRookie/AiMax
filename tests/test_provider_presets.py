@@ -157,7 +157,7 @@ class TestConfigYAMLLoading(unittest.TestCase):
     def test_idea2video_minimax_yaml(self):
         import yaml
         path = os.path.join(os.path.dirname(__file__), "..", "configs", "idea2video_minimax.yaml")
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             config = yaml.safe_load(f)
         self.assertEqual(config["chat_model"]["init_args"]["model_provider"], "minimax")
         self.assertEqual(config["chat_model"]["init_args"]["model"], "MiniMax-M3")
@@ -165,7 +165,7 @@ class TestConfigYAMLLoading(unittest.TestCase):
     def test_script2video_minimax_yaml(self):
         import yaml
         path = os.path.join(os.path.dirname(__file__), "..", "configs", "script2video_minimax.yaml")
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             config = yaml.safe_load(f)
         self.assertEqual(config["chat_model"]["init_args"]["model_provider"], "minimax")
         self.assertEqual(config["chat_model"]["init_args"]["model"], "MiniMax-M3")
