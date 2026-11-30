@@ -1,0 +1,103 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 项目简介
+
+AvMax（PyPI 包名 `avmax`，v1.2.0）：一个智能体式视频生成框架。它把一个创意、一份剧本或一段小说文本，通过串联 LLM 规划智能体、图像生成（关键帧/角色肖像）、视频生成（逐镜头片段）和最终合成，变成成片。Python 3.12+，用 `uv` 管理；另有两个 Node.js 前端（终端界面和 Web 界面）驱动同一个 Python 智能体。
+
+## 本仓库的 Git 约定
+
+- 代码只推送到 `dev`，不要推送到 `main` 或 `test`。
+- 提交信息和 PR 描述中不要添加 `Co-Authored-By` 或任何其他 AI 署名。
+
+## 常用命令
+
+Python（仓库根目录）：
+
+```bash
+uv sync                                   # 安装依赖（dev 组包含 pytest）
+uv run pytest                             # 运行全部测试
+uv run pytest tests/test_agent_loop.py    # 运行单个文件
+uv run pytest tests/test_agent_loop.py -k <测试名>   # 运行单个测试
+uv run python main_agent.py               # 智能体 REPL（参数：--once "..."、--jsonl、--new-session、--session <id>）
+uv run python main_idea2video.py          # 直接运行管线，输入内容写在脚本里
+uv run python main_script2video.py
+uv run python main_mcp.py                 # MCP stdio 服务；需要额外依赖：uv sync --extra mcp
+```
+
+测试是 `unittest` 风格的类，通过 pytest 运行；没有 `conftest.py`，测试使用假的 LLM/生成器，不发起网络请求。项目没有配置 linter 或格式化工具。
+
+在 Windows 上有 2 个测试会失败，属于平台问题而非回归：
+
+- `tests/test_robustness.py::TestSessionIndexDurability::test_concurrent_creates_do_not_lose_sessions` —— `SessionIndex._locked()` 依赖 `fcntl`，Windows 上没有这个模块，锁退化为空操作，并发写 `sessions.json` 会丢数据或抛 `PermissionError`。这是真实的功能缺陷，不只是测试问题。
+- `tests/test_agent_tools.py::ToolRegistryTests::test_todo_write_then_read_persists_items_and_logs` —— 测试里 `read_text()` 没指定编码，在中文 Windows（GBK）下读 UTF-8 文件失败。读写文本文件时一律显式写 `encoding="utf-8"`。
+
+终端界面（`ui/`，Ink + tsx，无构建步骤）：
+
+```bash
+npm --prefix ui ci
+npm --prefix ui test          # 用 tsx 运行各个 *.test.ts
+./avmax tui [new | resume [<session_id>]]
+```
+
+Web 界面（`web/`，Vite + React，Node 服务在 `server.mjs`）：
+
+```bash
+cd web && npm install
+npm run dev        # http://127.0.0.1:4173（可用 AVMAX_WEB_HOST / AVMAX_WEB_PORT 修改）
+npm run build && npm run start
+npm test           # vitest
+```
+
+仓库根目录的 `./avmax` 是面向源码检出的 bash 启动脚本（`tui`、`web`、`web start`），在 Windows 上需用 Git Bash 运行。安装后的 `avmax` 命令是另一个程序：`cli_entrypoints/avmax_cli.py`（`init`、`ui-install`、`agent`、`mcp`、`tui`、`web`）。
+
+发布是手动的：`.github/workflows/publish-pypi.yml`（workflow_dispatch，仅在 `main` 上运行）。
+
+## 配置
+
+存在两套相互独立的配置体系，不要混用：
+
+- **智能体运行时**（智能体 REPL、终端界面、Web 界面、MCP）：`configs/agent.local.yaml`，由 `configs/agent.example.yaml` 复制而来，已被 git 忽略。包含 `llm`、`image`、`video`、`image_selection` 等段，小说规划还需要 `embedding`/`reranker`。每个值都可以被 `AVMAX_*` 环境变量覆盖，且环境变量优先（见 `agent_runtime/config.py`）。图像/视频的具体实现是根据 `base_url` 的域名（`openrouter.ai` 或 `yunwu.ai`）选择的，而不是靠某个 provider 配置项。
+- **直跑管线**（`main_idea2video.py`、`main_script2video.py`）：`configs/idea2video*.yaml` / `configs/script2video*.yaml`，其中 `image_generator`/`video_generator` 以 `class_path` + `init_args` 的形式给出，由 `tools/render_backend.py` 实例化，并可为每个服务配置限流。
+
+`run_shell` 是内置的智能体工具，只有设置了 `AVMAX_ENABLE_RUN_SHELL` 才会启用。
+
+## 架构
+
+### 分层
+
+1. **`interfaces/`** —— 各阶段之间传递的 Pydantic 数据模型（角色、场景、镜头、机位、帧、图像/视频输出）。
+2. **`agents/`** —— 单一职责的 LLM 步骤（编剧、分镜师、角色提取、机位图像生成、最佳图像选择、小说压缩等）。每个都封装一个 LangChain 聊天模型，返回 `interfaces` 中的模型。
+3. **`tools/`** —— 各服务商的客户端。`tools/protocols.py` 把 `ImageGenerator`（`generate_single_image`）和 `VideoGenerator`（`generate_single_video`）定义为结构化 `Protocol`；新增服务商只需实现对应的异步方法，不需要继承基类。要在 `tools/__init__.py` 中导出，`class_path: tools.<类名>` 才能解析到。
+4. **`pipelines/`** —— 流程编排。`Script2VideoPipeline` 是核心：角色 → 分镜 → 镜头拆解 → 机位树 → 帧提示词 → 关键帧 → 片段 → 成片。`Idea2VideoPipeline` 先由创意发展出故事和剧本，再按场景调用剧本管线。`Novel2MoviePipeline` 压缩长篇文本，用向量检索 + 重排序提取事件和场景，并生成各场景剧本。管线会把每个产物缓存到工作目录下，输出已存在的步骤会被跳过，断点续跑就是靠这个实现的。
+5. **`agent_runtime/`** —— 建立在管线之上的交互式智能体（见下）。
+6. **`ui/` 和 `web/`** —— 前端。
+
+### 智能体运行时
+
+`agent_runtime/loop.py` 中的 `build_runtime()` 负责组装：`SessionIndex` → `ToolRegistry`（`tools.py` 的内置工具 + AvMax 适配器）→ `ToolExecutor` → `PromptBuilder` → `OpenAICompatibleLLM` → `AgentLoop`。
+
+- `AgentLoop.stream_events()` 是一个异步生成器，也是一轮对话的唯一事实来源：它调用 LLM，执行其请求的工具调用（最多 `MAX_TOOL_PASSES` 轮），把结果回传，并产出带类型的事件（`turn`、`status`、`token`、`tool_start`、`tool_progress`、`tool_result`、`terminal`、`done`、`session`、`error`、`prompt_trace`）。
+- `agent_runtime/avmax_adapters.py` 把管线以三个工具的形式暴露给 LLM：`avmax_narrative_planning`、`avmax_novel_planning`、`avmax_render_video`。规划只产出文本产物；渲染是单独的、需要用户明确要求的步骤。
+- `prompts/agent.md` 和 `prompts/workflow.md` 构成系统提示词。`workflow.md` 写明了各工作流的 DAG 和行为约束（用户必须先明确选择 `idea2video` / `script2video` / `novel2video`，才能调用规划工具；只有用户要求时才渲染）。要改变智能体的行为，通常是改这两个文件，而不是改代码。
+- `ContextCompactor` 在 token 压力大或用户输入 `/compact` 时对历史做摘要压缩。
+- `ToolResult.model_content` 用来把图像内容块带到下一次 LLM 调用（`view_image` 使用），并且被有意排除在 `as_dict()` 之外，因此图像字节不会进入日志或会话历史。
+
+### 工作区状态
+
+运行时把当前工作目录当作工作区：
+
+- `.working_dir/<session_id>/{idea2video,script2video,novel2video}/` —— 产物的权威位置。所有工作流输出都必须放在当前会话目录下，绝不能直接放在 `.working_dir/<workflow>/` 下。
+- `.avmax/sessions.json` —— 仅作会话索引（当前会话、阶段、过期标记、压缩摘要）；`.avmax/memory.md` —— 用户偏好。
+- `SessionIndex.artifact_checklist()` 根据磁盘上的文件判断就绪状态；修改某个产物会把它的下游产物标记为过期。
+
+### 前端与 MCP
+
+两个前端都不包含工作流逻辑。它们都以子进程方式启动 `main_agent.py --jsonl --stdin-repl`，把用户输入写入其 stdin，并渲染 stdout 输出的 JSONL 事件流。因此，管线代码往 stdout 打印的任何内容都会破坏这个协议——适配器会重定向管线输出（`_suppress_pipeline_output`），改用进度回调上报。`AVMAX_AGENT_COMMAND`、`AVMAX_PYTHON_CMD`、`AVMAX_UV_CMD`、`AVMAX_AGENT_ENTRY` 和 `AVMAX_WORKSPACE_ROOT` 控制子进程的启动方式。
+
+`main_mcp.py` 通过 stdio 提供 `avmax_plan`、`avmax_render`、`avmax_status`、`avmax_agent`（见 `agent_runtime/mcp_server.py`）。实际工作在一个分离的工作进程中运行（`main_mcp.py --worker <job_id>`，见 `agent_runtime/mcp_jobs.py`），客户端断开后仍会继续；每个工作区同一时间只能有一个任务。`integrations/avmax/` 存放 Codex / Claude Code 的插件清单。
+
+### 打包
+
+仓库采用扁平布局（顶层的 `agents`、`tools`、`utils` 等直接被 import），但 wheel 会通过 `pyproject.toml` 中 hatch 的 `sources` 把这些目录重映射到 `avmax_package/app/` 下，`avmax_cli.py` 也是按这个路径定位应用（找不到时回退到源码检出目录）。新增顶层包或运行时需要的文件（提示词、配置模板、资源文件）时，要同时加到 wheel 和 sdist 的 `only-include` / `sources` / `force-include` 表里，否则在源码目录下能跑，安装后的包里却会缺失。`tests/test_hygiene_guards.py` 会检查 pyproject 的一致性。

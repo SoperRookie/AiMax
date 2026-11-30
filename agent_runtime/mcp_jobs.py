@@ -33,7 +33,7 @@ class MCPJobs:
             raise RuntimeError("local MCP jobs require Linux or macOS.")
         self.workspace = workspace.resolve()
         self.worker_entry = worker_entry
-        self.directory = self.workspace / ".vimax" / "mcp-jobs"
+        self.directory = self.workspace / ".avmax" / "mcp-jobs"
         if not self.directory.resolve().is_relative_to(self.workspace):
             raise RuntimeError("the MCP job directory must stay inside the workspace.")
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -57,7 +57,7 @@ class MCPJobs:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 lock.seek(0)
-                return {"status": "busy", "job_id": lock.read().strip(), "message": "A ViMax MCP job is already running in this workspace."}
+                return {"status": "busy", "job_id": lock.read().strip(), "message": "A AvMax MCP job is already running in this workspace."}
             job_id = uuid4().hex
             lock.seek(0)
             lock.truncate()
@@ -110,17 +110,17 @@ class MCPJobs:
 
     def project(self, session_id: str) -> dict[str, Any]:
         if len(session_id) > 96 or not SESSION_ID.fullmatch(session_id):
-            raise ValueError("Invalid ViMax session ID.")
+            raise ValueError("Invalid AvMax session ID.")
         session = self.sessions.get(session_id)
         if session is None:
-            raise KeyError("Unknown ViMax session ID.")
+            raise KeyError("Unknown AvMax session ID.")
         return session
 
     def project_root(self, session_id: str) -> Path:
         session = self.project(session_id)
         root = self.workspace / session["working_dir"]
         if root != self.workspace / ".working_dir" / session_id or root.resolve() != root:
-            raise ValueError("Invalid ViMax project directory.")
+            raise ValueError("Invalid AvMax project directory.")
         return root
 
     def artifacts(self, session_id: str) -> dict[str, Any]:
@@ -165,17 +165,17 @@ async def _execute(jobs: MCPJobs, state: dict[str, Any], request: dict[str, Any]
         return
 
     from .tools import ToolRuntimeContext
-    from .vimax_adapters import ViMaxAdapters, _ready_for_render
+    from .avmax_adapters import AvMaxAdapters, _ready_for_render
 
-    adapter = ViMaxAdapters(jobs.workspace, jobs.sessions)
+    adapter = AvMaxAdapters(jobs.workspace, jobs.sessions)
     if state["operation"] == "plan":
         session_id = jobs.sessions.create(project_name=request["project_name"])["session_id"]
         workflow = request["workflow"]
         if workflow == "novel2video":
-            handler = adapter.vimax_novel_planning
+            handler = adapter.avmax_novel_planning
             source_key = "novel_text"
         else:
-            handler = adapter.vimax_narrative_planning
+            handler = adapter.avmax_narrative_planning
             source_key = "idea" if workflow == "idea2video" else "script"
         arguments = {
             "session_id": session_id,
@@ -185,7 +185,7 @@ async def _execute(jobs: MCPJobs, state: dict[str, Any], request: dict[str, Any]
         }
     else:
         session_id = request["session_id"]
-        handler = adapter.vimax_render_video
+        handler = adapter.avmax_render_video
         arguments = {"session_id": session_id}
     state["session_id"] = session_id
     jobs.write(state)

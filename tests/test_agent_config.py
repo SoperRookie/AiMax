@@ -74,7 +74,7 @@ class AgentConfigTests(unittest.TestCase):
             config_dir = Path(tmp) / "configs"
             config_dir.mkdir()
             (config_dir / "agent.local.yaml").write_text(yaml.safe_dump({"llm": {"model": "config-llm", "api_key": "config-key"}}), encoding="utf-8")
-            with patch.dict(os.environ, {"VIMAX_LLM_MODEL": "env-llm", "VIMAX_LLM_MODEL_PROVIDER": "openai", "VIMAX_LLM_API_KEY": "env-key", "VIMAX_VIDEO_BASE_URL": "https://openrouter.ai/api/v1", "VIMAX_EMBEDDING_MODEL": "env-embedding", "VIMAX_EMBEDDING_BASE_URL": "https://env-embedding.test/v1", "VIMAX_EMBEDDING_API_KEY": "env-embedding-key", "VIMAX_RERANKER_MODEL": "env-reranker", "VIMAX_RERANKER_BASE_URL": "https://env-reranker.test", "VIMAX_RERANKER_API_KEY": "env-reranker-key"}, clear=True):
+            with patch.dict(os.environ, {"AVMAX_LLM_MODEL": "env-llm", "AVMAX_LLM_MODEL_PROVIDER": "openai", "AVMAX_LLM_API_KEY": "env-key", "AVMAX_VIDEO_BASE_URL": "https://openrouter.ai/api/v1", "AVMAX_EMBEDDING_MODEL": "env-embedding", "AVMAX_EMBEDDING_BASE_URL": "https://env-embedding.test/v1", "AVMAX_EMBEDDING_API_KEY": "env-embedding-key", "AVMAX_RERANKER_MODEL": "env-reranker", "AVMAX_RERANKER_BASE_URL": "https://env-reranker.test", "AVMAX_RERANKER_API_KEY": "env-reranker-key"}, clear=True):
                 self.assertEqual(llm_model(tmp), "env-llm")
                 self.assertEqual(llm_model_provider(tmp), "openai")
                 self.assertEqual(llm_api_key(tmp), "env-key")
@@ -104,7 +104,7 @@ class AgentConfigTests(unittest.TestCase):
     def test_image_candidates_default_and_environment_override(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
             self.assertEqual(image_num_candidates(tmp), 2)
-            with patch.dict(os.environ, {"VIMAX_IMAGE_NUM_CANDIDATES": "1"}):
+            with patch.dict(os.environ, {"AVMAX_IMAGE_NUM_CANDIDATES": "1"}):
                 self.assertEqual(image_num_candidates(tmp), 1)
 
     def test_image_candidates_use_workspace_config(self):
@@ -113,13 +113,13 @@ class AgentConfigTests(unittest.TestCase):
             config_dir.mkdir()
             (config_dir / "agent.local.yaml").write_text("image_selection:\n  num_candidates: 3\n", encoding="utf-8")
             self.assertEqual(image_num_candidates(tmp), 3)
-            with patch.dict(os.environ, {"VIMAX_IMAGE_NUM_CANDIDATES": "1"}):
+            with patch.dict(os.environ, {"AVMAX_IMAGE_NUM_CANDIDATES": "1"}):
                 self.assertEqual(image_num_candidates(tmp), 1)
 
     def test_invalid_image_candidate_counts_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             for value in ("0", "-1", "1.5", "abc", ""):
-                with self.subTest(value=value), patch.dict(os.environ, {"VIMAX_IMAGE_NUM_CANDIDATES": value}, clear=True):
+                with self.subTest(value=value), patch.dict(os.environ, {"AVMAX_IMAGE_NUM_CANDIDATES": value}, clear=True):
                     with self.assertRaisesRegex(ValueError, "positive integer"):
                         image_num_candidates(tmp)
 

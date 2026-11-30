@@ -2044,7 +2044,7 @@ wheels = [
 ]
 
 [[package]]
-name = "vimax"
+name = "avmax"
 version = "1.2.0"
 source = { editable = "." }
 dependencies = [
