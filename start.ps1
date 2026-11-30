@@ -31,12 +31,17 @@ if (-not (Test-Path $python)) {
     Write-Host '找不到 .venv，请先在仓库根目录运行：uv sync' -ForegroundColor Red
     exit 1
 }
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-    Write-Host '找不到 node，请先安装 Node.js。' -ForegroundColor Red
+if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+    Write-Host '找不到 npm，请先安装 Node.js。' -ForegroundColor Red
     exit 1
 }
+if (-not (Test-Path (Join-Path $root 'web\node_modules\vite'))) {
+    Write-Host '首次运行，正在安装 Web 界面的依赖...'
+    npm --prefix (Join-Path $root 'web') install
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 
-# 让 Web 服务用项目自己的 Python 环境运行生成任务。
+# 让 Web 服务用项目自己的 Python 环境启动智能体。
 Set-Default 'AIMAX_PYTHON_CMD' $python
 # 避免中文 Windows（GBK）下的编码报错。
 Set-Default 'PYTHONUTF8' '1'
@@ -50,7 +55,7 @@ Set-Default 'AIMAX_NARRATIVE_STEP_TIMEOUT_SECONDS' '3600'
 # 选择“大脑”：由谁来写故事、剧本和分镜。选本机的智能体命令行时，用的是它自己的账号和模型；
 # 看图挑参考图的步骤这些命令行做不了，仍然交给 agent.local.yaml 里配置的模型（Ollama）。
 $brains = @(
-    @{ Key = 'ollama';   Label = '本地 Ollama（按 configsgent.local.yaml）'; Commands = @() },
+    @{ Key = 'ollama';   Label = '本地 Ollama（按 configs\agent.local.yaml）'; Commands = @() },
     @{ Key = 'claude';   Label = 'Claude Code';      Commands = @('claude') },
     @{ Key = 'cursor';   Label = 'Cursor';           Commands = @('agent', 'cursor-agent') },
     @{ Key = 'codex';    Label = 'Codex';            Commands = @('codex') },
@@ -134,4 +139,4 @@ $webPort = if ($env:AIMAX_WEB_PORT) { $env:AIMAX_WEB_PORT } else { '4173' }
 Write-Host "正在启动 AiMax：http://${webHost}:${webPort}  （按 Ctrl+C 停止）" -ForegroundColor Green
 
 Set-Location $root
-node (Join-Path $root 'web\server.mjs')
+npm --prefix (Join-Path $root 'web') run dev

@@ -31,6 +31,7 @@ from tools.video_generator_openrouter_api import VideoGeneratorOpenRouterAPI
 from tools.video_generator_veo_yunwu_api import VideoGeneratorVeoYunwuAPI
 
 from .cli_chat_model import CliChatModel
+from .generation_settings import load_generation_settings, video_params, with_length_requirement
 from .config import api_provider_from_base_url, comfyui_options, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, image_provider, llm_api_key, llm_base_url, llm_cli_command, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
 from .models import ToolResult
 from .config import image_num_candidates
@@ -119,6 +120,7 @@ class AiMaxAdapters:
         script_dir = working_dir / "script2video"
         idea_dir.mkdir(parents=True, exist_ok=True)
         script_dir.mkdir(parents=True, exist_ok=True)
+        settings = load_generation_settings(working_dir)
 
         if not idea and not script:
             revision_target = str(args.get("revision_target") or "").strip()
@@ -133,7 +135,8 @@ class AiMaxAdapters:
                 return ToolResult("aimax_narrative_planning", False, "Provide `idea`, `script`, a revision target, or an active session with an existing idea for narrative planning.", {"error_type": "missing_input", "session_id": session_id})
 
         style = style or str(session.get("style") or "").strip() or "Cinematic, coherent, 16:9"
-        self._update_session_metadata(session_id, idea="", user_requirement="", style=style)
+        user_requirement = with_length_requirement(user_requirement or str(session.get("user_requirement") or "").strip(), settings)
+        self._update_session_metadata(session_id, idea="", user_requirement=user_requirement, style=style)
 
         try:
             self.session_index.update_stage(session_id, "narrative_planning", "Generating structured text artifacts")
@@ -359,8 +362,9 @@ class AiMaxAdapters:
         _write_render_status(working_dir, status="rendering", payload={"session_id": session_id, "render_started": True, "render_completed": False})
         try:
             chat_model = _build_chat_model()
-            image_generator = _build_image_generator()
-            video_generator = _build_video_generator()
+            settings = load_generation_settings(working_dir)
+            image_generator = _build_image_generator(enhance=settings["enhance_images"])
+            video_generator = _build_video_generator(settings)
             num_image_candidates = image_num_candidates(self.workspace_root)
             if runtime:
                 runtime.emit_progress("Starting video render", stage="rendering", metadata={"session_id": session_id})
@@ -370,6 +374,7 @@ class AiMaxAdapters:
                     final_video = await idea_pipeline(idea=str(session.get("idea", "")), user_requirement=str(session.get("user_requirement", "")), style=str(session.get("style", "")), quiet=True, progress=_pipeline_progress(runtime, session_id))
                 self.session_index.update_stage(session_id, "rendered", "Final video rendered")
                 payload = {"session_id": session_id, "render_mode": "idea2video", "render_started": True, "render_completed": True, "final_video_path": str(Path(final_video).relative_to(self.workspace_root)), "missing": []}
+                payload.update(await _add_voice_track(settings, final_video, runtime, session_id))
                 _write_render_status(working_dir, status="rendered", payload=payload)
                 return ToolResult("aimax_render_video", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
             if _script_mode_ready(checklist):
@@ -381,6 +386,7 @@ class AiMaxAdapters:
                     final_video = await pipeline(script=script_text, user_requirement=str(session.get("user_requirement", "")), style=str(session.get("style", "")), characters=characters, quiet=True, progress=_pipeline_progress(runtime, session_id))
                 self.session_index.update_stage(session_id, "rendered", "Final video rendered")
                 payload = {"session_id": session_id, "render_mode": "script2video", "render_started": True, "render_completed": True, "final_video_path": str(Path(final_video).relative_to(self.workspace_root)), "missing": []}
+                payload.update(await _add_voice_track(settings, final_video, runtime, session_id))
                 _write_render_status(working_dir, status="rendered", payload=payload)
                 return ToolResult("aimax_render_video", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
             if _novel_mode_ready(checklist):
@@ -587,16 +593,42 @@ def _build_api_chat_model() -> Any:
     )
 
 
-def _comfyui_generator(cls: Any, section: str) -> Any:
+def _comfyui_generator(cls: Any, section: str, settings: dict[str, Any] | None = None) -> Any:
     options = comfyui_options(section)
+    if settings and section == "video":
+        params = dict(options.get("params") or {})
+        params.update(video_params(settings, float(params.get("fps", 16))))
+        if params:
+            options["params"] = params
     if not options["workflow"]:
         raise RuntimeError(f"configs/agent.local.yaml {section}.workflow is required when {section}.provider is comfyui")
     return cls(**{key: value for key, value in options.items() if value != ""})
 
 
-def _build_image_generator() -> Any:
+async def _add_voice_track(settings: dict[str, Any], final_video: Any, runtime: ToolRuntimeContext | None, session_id: str) -> dict[str, Any]:
+    """Speak the dialogue onto the finished video when the project asks for it. Never fails the render."""
+    if not settings["voice"]:
+        return {}
+    from utils.voiceover import add_voiceover
+
+    if runtime:
+        runtime.emit_progress("Synthesising dialogue", stage="voiceover", metadata={"session_id": session_id})
+    try:
+        voiced = await asyncio.to_thread(add_voiceover, Path(final_video).parent)
+    except Exception as exc:  # the silent video is still a usable result
+        message = _sanitize_error_text(str(exc))
+        if runtime:
+            runtime.emit_progress(f"Voice track skipped: {message}", stage="voiceover_failed", metadata={"session_id": session_id})
+        return {"voice_lines": 0, "voice_error": message}
+    if runtime:
+        note = f"Voice track added ({voiced['lines']} line(s))" if voiced["lines"] else "The script has no dialogue; no voice track added"
+        runtime.emit_progress(note, stage="voiceover_done", metadata={"session_id": session_id})
+    return {"voice_lines": voiced["lines"]}
+
+
+def _build_image_generator(enhance: bool = False) -> Any:
     generator = _build_plain_image_generator()
-    if os.environ.get("AIMAX_IMAGE_ENHANCE", "").strip().lower() in {"1", "true", "yes", "on"}:
+    if enhance or os.environ.get("AIMAX_IMAGE_ENHANCE", "").strip().lower() in {"1", "true", "yes", "on"}:
         return EnhancedImageGenerator(generator)
     return generator
 
@@ -614,10 +646,10 @@ def _build_plain_image_generator() -> ImageGeneratorNanobananaYunwuAPI | ImageGe
     return ImageGeneratorNanobananaYunwuAPI(api_key=api_key, model=model, base_url=base_url)
 
 
-def _build_video_generator() -> VideoGeneratorVeoYunwuAPI | VideoGeneratorOpenRouterAPI | VideoGeneratorComfyUI:
+def _build_video_generator(settings: dict[str, Any] | None = None) -> VideoGeneratorVeoYunwuAPI | VideoGeneratorOpenRouterAPI | VideoGeneratorComfyUI:
     provider = video_provider()
     if provider == "comfyui":
-        return _comfyui_generator(VideoGeneratorComfyUI, "video")
+        return _comfyui_generator(VideoGeneratorComfyUI, "video", settings)
     api_key = video_api_key()
     if not api_key:
         raise RuntimeError("AIMAX_VIDEO_API_KEY, AIMAX_LLM_API_KEY, or configs/agent.local.yaml video/llm api_key is required for video generation")

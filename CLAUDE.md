@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目简介
 
-AiMax（PyPI 包名 `aimax`，v1.2.0）：一个智能体式视频生成框架。它把一个创意、一份剧本或一段小说文本，通过串联 LLM 规划智能体、图像生成（关键帧/角色肖像）、视频生成（逐镜头片段）和最终合成，变成成片。Python 3.12+，用 `uv` 管理；另有两个 Node.js 前端：终端界面驱动 Python 智能体，Web 界面直接跑“创意转视频”管线。
+AiMax（PyPI 包名 `aimax`，v1.2.0）：一个智能体式视频生成框架。它把一个创意、一份剧本或一段小说文本，通过串联 LLM 规划智能体、图像生成（关键帧/角色肖像）、视频生成（逐镜头片段）和最终合成，变成成片。Python 3.12+，用 `uv` 管理；另有两个 Node.js 前端（终端界面和 Web 界面）驱动同一个 Python 智能体。
 
 ## 本仓库的 Git 约定
 
@@ -38,11 +38,13 @@ npm --prefix ui test          # 用 tsx 运行各个 *.test.ts
 ./aimax tui [new | resume [<session_id>]]
 ```
 
-Web 界面（`web/`，原生 HTML/CSS/JS，无 npm 依赖、无构建步骤，Node 服务在 `server.mjs`）：
+Web 界面（`web/`，Vite + React，Node 服务在 `server.mjs`）：
 
 ```bash
-node web/server.mjs      # http://127.0.0.1:4173（可用 AIMAX_WEB_HOST / AIMAX_WEB_PORT 修改）；Windows 上可用 .\start.ps1
-npm --prefix web test    # node --test
+cd web && npm install
+npm run dev        # http://127.0.0.1:4173（可用 AIMAX_WEB_HOST / AIMAX_WEB_PORT 修改）；Windows 上可用仓库根目录的 .\start.ps1
+npm run build && npm run start
+npm test           # vitest
 ```
 
 仓库根目录的 `./aimax` 是面向源码检出的 bash 启动脚本（`tui`、`web`、`web start`），在 Windows 上需用 Git Bash 运行。安装后的 `aimax` 命令是另一个程序：`cli_entrypoints/aimax_cli.py`（`init`、`ui-install`、`agent`、`mcp`、`tui`、`web`）。
@@ -89,9 +91,9 @@ npm --prefix web test    # node --test
 
 ### 前端与 MCP
 
-终端界面不包含工作流逻辑：它以子进程方式启动 `main_agent.py --jsonl --stdin-repl`，把用户输入写入其 stdin，并渲染 stdout 输出的 JSONL 事件流。因此，管线代码往 stdout 打印的任何内容都会破坏这个协议——适配器会重定向管线输出（`_suppress_pipeline_output`），改用进度回调上报。`AIMAX_AGENT_COMMAND`、`AIMAX_PYTHON_CMD`、`AIMAX_UV_CMD`、`AIMAX_AGENT_ENTRY` 和 `AIMAX_WORKSPACE_ROOT` 控制子进程的启动方式。
+两个前端都不包含工作流逻辑。它们都以子进程方式启动 `main_agent.py --jsonl --stdin-repl`，把用户输入写入其 stdin，并渲染 stdout 输出的 JSONL 事件流。因此，管线代码往 stdout 打印的任何内容都会破坏这个协议——适配器会重定向管线输出（`_suppress_pipeline_output`），改用进度回调上报。`AIMAX_AGENT_COMMAND`、`AIMAX_PYTHON_CMD`、`AIMAX_UV_CMD`、`AIMAX_AGENT_ENTRY` 和 `AIMAX_WORKSPACE_ROOT` 控制子进程的启动方式。
 
-Web 界面的主功能是一个“创意转视频”表单（布局和功能沿用 ViMax_Webui），不经过对话智能体：`web/server.mjs` 每次只跑一个任务，任务就是 `main_webjob.py`——直接调用适配器先规划再渲染，同样以 JSONL 往 stdout 报进度。项目就是会话，产物仍在 `.working_dir/<session_id>/` 下，对已有项目再次生成即断点续跑。表单的高级设置（视频时长、图像增强、语音合成）都由 `main_webjob.py` 落实，分别对应 `AIMAX_VIDEO_PARAMS`、`tools/image_enhancer.py` 和 `utils/voiceover.py`。页面另有“智能体对话”标签页（`web/chat.mjs`，和终端界面一样驱动 `main_agent.py`）和“产物库”标签页。页面里所有来自文件名、日志、模型输出的文本都用 `textContent` 写入，不要改成拼接 HTML。
+Web 界面在对话之上加了一条流程引导（`web/src/flow.ts`）：创建项目 → 选择模式 → 对话创作 → 角色设计 → 分镜规划 → 视频生成。各步的状态只根据磁盘上的产物判断，“下一步”按钮只是把一句话填进输入框，仍由用户发送、由智能体执行。新建项目时选的模式和生成设置（视频时长、图像增强、语音合成）存在 `.working_dir/<session_id>/.generation_settings.json`，由适配器读取（`agent_runtime/generation_settings.py`）：时长在规划时变成镜头数要求、在渲染时变成每个镜头的帧数，图像增强是 `tools/image_enhancer.py` 的二次细化，语音合成是 `utils/voiceover.py`（目前只有 Windows 自带语音）。因此这些设置对终端界面和 MCP 发起的规划、渲染同样生效。
 
 规划用的文本模型可以换成本机的智能体命令行（`llm.cli` 或环境变量 `AIMAX_LLM_CLI`，见 `agent_runtime/cli_chat_model.py`）；它只替换管线里的规划模型，对话智能体需要工具调用，仍然走 `llm` 的接口配置。
 

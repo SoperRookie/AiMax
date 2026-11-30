@@ -1,98 +1,107 @@
-import assert from 'node:assert/strict';
-import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, readFile, stat, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
-import {isSessionId, listFiles, listProjects, projectRoot, projectStats, resolveInside} from './server-lib.mjs';
+import {afterEach, describe, expect, it} from 'vitest';
+import {deleteSession, listSessionArtifacts, readSessionHistory, readSessionState, resolveArtifactPath, storeWorkspaceUpload} from './server-lib.mjs';
 
-async function workspace(t) {
+const roots = [];
+
+afterEach(async () => {
+  const {rm} = await import('node:fs/promises');
+  await Promise.all(roots.splice(0).map((root) => rm(root, {recursive: true, force: true})));
+});
+
+async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'aimax-web-'));
-  t.after(() => rm(root, {recursive: true, force: true}));
+  roots.push(root);
+  await mkdir(path.join(root, '.aimax', 'logs'), {recursive: true});
+  await mkdir(path.join(root, '.working_dir', 'session-1', 'script2video', 'shots', '0'), {recursive: true});
+  await writeFile(path.join(root, '.aimax', 'sessions.json'), JSON.stringify({
+    active_session_id: 'session-1',
+    sessions: {
+      'session-1': {session_id: 'session-1', project_name: 'Ocean campaign', working_dir: '.working_dir/session-1', stage: 'rendering', updated_at: '2026-07-17T10:00:00'},
+    },
+  }));
   return root;
 }
 
-test('project ids cannot carry path syntax', () => {
-  assert.equal(isSessionId('20261201-023014-avdm'), true);
-  for (const bad of ['', '..', '../x', 'a/b', 'a\b', '-lead', 'x'.repeat(97)]) assert.equal(isSessionId(bad), false, bad);
-  assert.throws(() => projectRoot('/repo', '../secrets'), /Invalid project id/);
-});
+describe('web bridge state', () => {
+  it('returns sanitized session records', async () => {
+    const root = await fixture();
+    const state = await readSessionState(root);
+    expect(state.activeSessionId).toBe('session-1');
+    expect(state.sessions[0]).toMatchObject({sessionId: 'session-1', projectName: 'Ocean campaign', stage: 'rendering'});
+  });
 
-test('resolveInside rejects paths that leave the root', () => {
-  const root = path.resolve('/repo/.working_dir/demo');
-  assert.equal(resolveInside(root, 'idea2video/story.txt'), path.join(root, 'idea2video', 'story.txt'));
-  for (const bad of ['', '.', '..', '../other/file', 'a/../../b', path.resolve('/etc/passwd')]) {
-    assert.throws(() => resolveInside(root, bad), /escapes its root/, bad);
-  }
-});
+  it('restores persisted turn history', async () => {
+    const root = await fixture();
+    await writeFile(path.join(root, '.aimax', 'logs', 'loop_history.jsonl'), `${JSON.stringify({
+      session_id: 'session-1', turn_id: 'turn-1', raw_user_input: 'Make a film', final_assistant_text: 'Planning is ready', status: 'completed', tool_rounds: [],
+    })}\n`);
+    const history = await readSessionHistory(root, 'session-1');
+    expect(history.map((message) => message.role)).toEqual(['user', 'assistant']);
+  });
 
-test('lists files with forward-slash paths and skips dot entries', async (t) => {
-  const root = await workspace(t);
-  await mkdir(path.join(root, 'scene_0', 'shots', '0'), {recursive: true});
-  await mkdir(path.join(root, '.cache'));
-  await writeFile(path.join(root, 'story.txt'), 'once');
-  await writeFile(path.join(root, 'scene_0', 'shots', '0', 'video.mp4'), 'vv');
-  await writeFile(path.join(root, '.cache', 'x'), 'hidden');
-  const files = await listFiles(root);
-  assert.deepEqual(files.map((file) => file.path).sort(), ['scene_0/shots/0/video.mp4', 'story.txt']);
-  assert.equal(files.find((file) => file.name === 'story.txt').size, 4);
-  assert.deepEqual(await listFiles(path.join(root, 'missing')), []);
-});
+  it('hides workspace upload metadata from restored user messages', async () => {
+    const root = await fixture();
+    await writeFile(path.join(root, '.aimax', 'logs', 'loop_history.jsonl'), `${JSON.stringify({
+      session_id: 'session-1',
+      turn_id: 'turn-upload',
+      raw_user_input: 'Use this script <workspace_uploads>["uploads/script.txt"]</workspace_uploads>',
+    })}\n`);
+    const history = await readSessionHistory(root, 'session-1');
+    expect(history[0].text).toBe('Use this script');
+  });
 
-test('stats count scenes and shots from the folder layout', () => {
-  const file = (filePath, size = 1) => ({name: path.posix.basename(filePath), path: filePath, size, modified: '2026-12-01T00:00:00.000Z'});
-  const stats = projectStats([
-    file('idea2video/story.txt', 10),
-    file('idea2video/scene_0/shots/0/first_frame.png', 20),
-    file('idea2video/scene_0/shots/1/video.mp4', 30),
-    file('idea2video/scene_1/shots/0/video.mp4', 40),
-  ]);
-  assert.deepEqual(
-    {files: stats.total_files, size: stats.total_size, scenes: stats.scenes, shots: stats.shots, images: stats.images, videos: stats.videos},
-    {files: 4, size: 100, scenes: 2, shots: 3, images: 1, videos: 2},
-  );
-});
+  it('does not expose successful tool result payloads in restored history', async () => {
+    const root = await fixture();
+    await writeFile(path.join(root, '.aimax', 'logs', 'loop_history.jsonl'), `${JSON.stringify({
+      session_id: 'session-1',
+      turn_id: 'turn-tool',
+      raw_user_input: 'Plan a video',
+      tool_rounds: [{tool_results: [{
+        name: 'aimax_narrative_planning',
+        ok: true,
+        content: JSON.stringify({session_id: 'session-1', working_dir: '.working_dir/session-1', generated: ['script.json']}),
+      }]}],
+    })}\n`);
+    const history = await readSessionHistory(root, 'session-1');
+    const activity = history.find((message) => message.role === 'activity');
+    expect(activity).toMatchObject({text: 'Completed', status: 'done', stage: 'completed'});
+    expect(JSON.stringify(activity)).not.toContain('working_dir');
+  });
 
-test('lists projects newest first and reports finished videos', async (t) => {
-  const root = await workspace(t);
-  await mkdir(path.join(root, '.aimax'));
-  await mkdir(path.join(root, '.working_dir', 'old-one', 'idea2video'), {recursive: true});
-  await writeFile(path.join(root, '.working_dir', 'old-one', 'idea2video', 'final_video.mp4'), 'v');
-  await writeFile(
-    path.join(root, '.aimax', 'sessions.json'),
-    JSON.stringify({
-      sessions: {
-        'old-one': {session_id: 'old-one', project_name: 'Old', idea: 'a fox', updated_at: '2026-11-30T10:00:00'},
-        'new-one': {session_id: 'new-one', updated_at: '2026-12-01T10:00:00'},
-        '../evil': {session_id: '../evil'},
-      },
-    }),
-  );
-  const projects = await listProjects(root);
-  assert.deepEqual(projects.map((project) => [project.id, project.name, project.has_video]), [
-    ['new-one', 'new-one', false],
-    ['old-one', 'Old', true],
-  ]);
-  assert.deepEqual(await listProjects(path.join(root, 'nowhere')), []);
-});
+  it('lists media artifacts and blocks path traversal', async () => {
+    const root = await fixture();
+    await writeFile(path.join(root, '.working_dir', 'session-1', 'script2video', 'shots', '0', 'first_frame.png'), 'image');
+    const artifacts = await listSessionArtifacts(root, 'session-1');
+    expect(artifacts[0]).toMatchObject({kind: 'image', name: 'first_frame.png'});
+    expect(() => resolveArtifactPath(root, 'session-1', '../../secrets')).toThrow(/escapes/);
+  });
 
-test('chat history shows a project\'s turns and hides upload markers', async (t) => {
-  const {readHistory} = await import('./chat.mjs');
-  const root = await workspace(t);
-  await mkdir(path.join(root, '.aimax', 'logs'), {recursive: true});
-  const records = [
-    {session_id: 'mine', raw_user_input: 'plan it <workspace_uploads>["a.txt"]</workspace_uploads>', tool_rounds: [{tool_results: [{name: 'aimax_narrative_planning', ok: true}, {name: 'view_image', ok: false, content: 'no  such\nfile'}]}], final_assistant_text: 'Done.'},
-    {session_id: 'other', raw_user_input: 'not mine', final_assistant_text: 'x'},
-    {session_id: 'mine', raw_user_input: 'again', status: 'failed', final_assistant_text: 'LLM timed out'},
-  ];
-  await writeFile(path.join(root, '.aimax', 'logs', 'loop_history.jsonl'), `${records.map((record) => JSON.stringify(record)).join('\n')}\nnot json\n`);
-  assert.deepEqual(await readHistory(root, 'mine'), [
-    {role: 'user', text: 'plan it'},
-    {role: 'activity', tool: 'aimax_narrative_planning', status: 'done', text: '完成'},
-    {role: 'activity', tool: 'view_image', status: 'error', text: 'no such file'},
-    {role: 'assistant', text: 'Done.'},
-    {role: 'user', text: 'again'},
-    {role: 'error', text: 'LLM timed out'},
-  ]);
-  assert.deepEqual(await readHistory(root, 'nobody'), []);
-  await assert.rejects(() => readHistory(root, '../x'), /Invalid project id/);
+  it('stores uploads inside the session without overwriting matching names', async () => {
+    const root = await fixture();
+    const first = await storeWorkspaceUpload(root, 'session-1', 'script.txt', Buffer.from('first'));
+    const second = await storeWorkspaceUpload(root, 'session-1', 'script.txt', Buffer.from('second'));
+    expect(first).toMatchObject({name: 'script.txt', path: 'uploads/script.txt', size: 5});
+    expect(second).toMatchObject({name: 'script (2).txt', path: 'uploads/script (2).txt', size: 6});
+    expect(await readFile(path.join(root, '.working_dir', 'session-1', second.path), 'utf8')).toBe('second');
+    await expect(storeWorkspaceUpload(root, 'session-1', '../escape.txt', Buffer.from('no'))).rejects.toThrow(/unsupported/);
+  });
+
+  it('deletes project state, artifacts, and matching log records', async () => {
+    const root = await fixture();
+    const logPath = path.join(root, '.aimax', 'logs', 'loop_history.jsonl');
+    await writeFile(logPath, [
+      JSON.stringify({session_id: 'session-1', raw_user_input: 'Delete me'}),
+      JSON.stringify({session_id: 'session-2', raw_user_input: 'Keep me'}),
+      '',
+    ].join('\n'));
+
+    const state = await deleteSession(root, 'session-1');
+    expect(state).toEqual({activeSessionId: '', sessions: []});
+    await expect(stat(path.join(root, '.working_dir', 'session-1'))).rejects.toThrow();
+    expect(await readFile(logPath, 'utf8')).toContain('session-2');
+    expect(await readFile(logPath, 'utf8')).not.toContain('session-1');
+  });
 });

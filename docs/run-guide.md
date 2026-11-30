@@ -132,10 +132,11 @@ uv run python main_agent.py --jsonl              # 每行输出一个 JSON 事�
 
 ```bash
 cd web
-npm run dev                        # 即 node server.mjs,无需安装依赖
+npm run dev                        # 开发模式
+npm run build && npm run start     # 构建后以生产模式运行
 ```
 
-默认地址是 http://127.0.0.1:4173,可用 `AIMAX_WEB_HOST` 和 `AIMAX_WEB_PORT` 修改。在 Git Bash 里也可以用 `./aimax web`,在 PowerShell 里用 `.\start.ps1`。
+默认地址是 http://127.0.0.1:4173,可用 `AIMAX_WEB_HOST` 和 `AIMAX_WEB_PORT` 修改。在 Git Bash 里也可以用 `./aimax web` 和 `./aimax web start`,在 PowerShell 里用 `.\start.ps1`。
 
 ### 直跑管线
 
@@ -181,7 +182,7 @@ uv run pytest                                        # 全部 Python 测试
 uv run pytest tests/test_agent_loop.py               # 单个文件
 uv run pytest tests/test_agent_loop.py -k <测试名>    # 单个测试
 npm --prefix ui test                                 # 终端界面测试
-npm --prefix web test                                # Web 界面测试(node --test)
+npm --prefix web test                                # Web 界面测试(vitest)
 ```
 
 ## Windows 注意事项与常见问题
