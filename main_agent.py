@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from typing import Any, Iterable
 from uuid import uuid4
@@ -17,7 +18,7 @@ def event_stdout():
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run the ViMax agent loop.")
+    parser = argparse.ArgumentParser(description="Run the AiMax agent loop.")
     parser.add_argument("--session", default="", help="Existing session id to activate before the run starts.")
     parser.add_argument("--new-session", action="store_true", help="Create and activate a new empty session before the run starts.")
     parser.add_argument("--new-session-name", default="", help="Display name for a newly created session.")
@@ -111,12 +112,16 @@ async def amain(argv: list[str] | None = None) -> int:
         try:
             session_index = load_session_index()
             if args.new_session:
-                if args.new_session_name:
-                    session_index.create(project_name=args.new_session_name)
-                else:
-                    session_index.create()
+                selected = session_index.create(project_name=args.new_session_name or "")
             else:
-                session_index.set_active(args.session)
+                selected = session_index.set_active(args.session)
+            if os.environ.get("AIMAX_PIN_SESSION"):
+                # Another agent may be running in the same workspace: stay on this session,
+                # and say which one it is so the caller need not guess from the shared index.
+                from agent_runtime.session_index import pin_process_session
+
+                pin_process_session(selected["session_id"])
+                print_event({"type": "session", "session": session_index.snapshot()}, jsonl=args.jsonl)
         except KeyError:
             print(f"error: unknown session id: {args.session}", file=sys.stderr)
             return 2
@@ -126,7 +131,7 @@ async def amain(argv: list[str] | None = None) -> int:
     runtime = load_runtime()
     interactive = sys.stdin.isatty() and not args.once
     if interactive and not args.jsonl:
-        print("ViMax agent ready. Ctrl+C to exit.")
+        print("AiMax agent ready. Ctrl+C to exit.")
     for user_input in prompt_inputs(args):
         if user_input.strip() == "/compact":
             turn_id = f"turn-{uuid4().hex[:12]}"

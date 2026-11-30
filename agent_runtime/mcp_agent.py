@@ -34,7 +34,7 @@ class _DelegatedPrompt(PromptBuilder):
     def build_parts(self, user_input: str) -> list[PromptPart]:
         limit = PromptPart(
             "agent.delegated",
-            "Delegated ViMax turn",
+            "Delegated AiMax turn",
             "Answer, draft text, or inspect project artifacts using the two read-only tools. "
             "Do not claim to create planning artifacts, render media, or change project files. "
             "Those operations belong to the host client's separately confirmed workflow. "
@@ -72,7 +72,7 @@ def _artifact_tools(jobs: MCPJobs, session_id: str) -> ToolRegistry:
         return ToolResult("read_project_document", True, content)
 
     return ToolRegistry([
-        ToolSpec("list_project_artifacts", "List artifacts for the selected ViMax project.", list_project_artifacts, permission_mode="read-only"),
+        ToolSpec("list_project_artifacts", "List artifacts for the selected AiMax project.", list_project_artifacts, permission_mode="read-only"),
         ToolSpec(
             "read_project_document",
             "Read a bounded text or JSON preview using a workspace-relative path returned by list_project_artifacts.",
@@ -89,7 +89,7 @@ async def run_agent_turn(jobs: MCPJobs, state: dict[str, Any], request: dict[str
         state.update(status="failed", error="llm_not_configured")
         jobs.write(state)
         return
-    session_id = request["session_id"] or jobs.sessions.create(project_name="ViMax Agent")["session_id"]
+    session_id = request["session_id"] or jobs.sessions.create(project_name="AiMax Agent")["session_id"]
     state.update(session_id=session_id, stage="agent_turn")
     jobs.write(state)
     session = _ProjectSessionIndex(jobs.workspace, session_id)

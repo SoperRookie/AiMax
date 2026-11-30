@@ -1,8 +1,8 @@
-# ViMax Web
+# AiMax Web
 
-The Web workspace uses the existing ViMax agent loop and JSONL event stream. It does not implement workflow decisions in the browser.
+The Web workspace uses the existing AiMax agent loop and JSONL event stream. It does not implement workflow decisions in the browser.
 
-From the `ViMax` repository root, create the private local agent configuration once:
+From the `AiMax` repository root, create the private local agent configuration once:
 
 ```bash
 cp configs/agent.example.yaml configs/agent.local.yaml
@@ -17,10 +17,10 @@ npm run dev
 Or from the repository root:
 
 ```bash
-./vimax web
+./aimax web
 ```
 
-The default address is `http://127.0.0.1:4173`. Override it with `VIMAX_WEB_HOST` and `VIMAX_WEB_PORT`.
+The default address is `http://127.0.0.1:4173`. Override it with `AIMAX_WEB_HOST` and `AIMAX_WEB_PORT`.
 
 Production mode:
 
@@ -28,7 +28,19 @@ Production mode:
 cd web
 npm run build
 cd ..
-./vimax web start
+./aimax web start
 ```
 
-Agent credentials continue to come from ViMax environment variables or `configs/agent.local.yaml`.
+Agent credentials continue to come from AiMax environment variables or `configs/agent.local.yaml`.
+
+## Project flow
+
+A step bar above the conversation shows where a project stands: create project, choose mode, create with the agent, character design, storyboard planning, video generation. Step status is derived from the artifacts on disk (`src/flow.ts`). The button at its end only places a suggested message in the composer; the agent still does the work.
+
+Creating a project asks for a name and one of the three modes, and offers the generation settings: target video length (a seconds slider with 1, 3, 5, 8 and 10 minute shortcuts; 10 minutes is the maximum), image enhancement and voice synthesis. They are stored per project in `.working_dir/<session_id>/.generation_settings.json` through `/api/generation-settings` and applied by the Python adapters when the agent plans or renders.
+
+## Background work and the task list
+
+Each project gets its own agent process (`agents.mjs`), pinned to its session with `AIMAX_PIN_SESSION`, so switching projects leaves the previous one working. A message sent to a project is a task: up to `AIMAX_WEB_MAX_RUNNING` (default 2) run at once and the rest queue, oldest first. The Tasks view lists what is running and what is waiting, with the current tool and progress, and can open, stop or cancel each one.
+
+Reloading the page does not disturb running work: the server keeps the events of every task in flight (`GET /api/agent/turn?session=`) and the page rebuilds the conversation from them. A task that is stopped partway is noted in `.aimax/logs/interrupted_turns.jsonl` and shown in the project's history, with a button to continue.

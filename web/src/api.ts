@@ -1,4 +1,5 @@
-import type {AgentConfig, AgentEvent, Artifact, JsonValue, Message, SessionSummary, WorkspaceUpload} from './types';
+import type {GenerationSettings} from './flow';
+import type {AgentConfig, AgentEvent, Artifact, JsonValue, Message, SessionSummary, Task, WorkspaceUpload} from './types';
 
 export async function getSessions() {
   return request<{activeSessionId: string; sessions: SessionSummary[]}>('/api/sessions');
@@ -14,6 +15,14 @@ export async function getAgentConfig() {
 
 export async function saveAgentConfig(config: AgentConfig) {
   return request<AgentConfig>('/api/config', {method: 'PUT', body: JSON.stringify(config)});
+}
+
+export async function getGenerationSettings(sessionId: string) {
+  return request<{settings: GenerationSettings}>(`/api/generation-settings?session=${encodeURIComponent(sessionId)}`);
+}
+
+export async function saveGenerationSettings(sessionId: string, settings: GenerationSettings) {
+  return request<{settings: GenerationSettings}>(`/api/generation-settings?session=${encodeURIComponent(sessionId)}`, {method: 'PUT', body: JSON.stringify(settings)});
 }
 
 export async function getHistory(sessionId: string) {
@@ -51,15 +60,23 @@ export async function getJsonArtifact(artifact: Artifact): Promise<JsonValue> {
 }
 
 export async function startAgent(options: {sessionId?: string; newSession?: boolean; projectName?: string}) {
-  return request<{ok: boolean}>('/api/agent/start', {method: 'POST', body: JSON.stringify(options)});
+  return request<{ok: boolean; sessionId: string}>('/api/agent/start', {method: 'POST', body: JSON.stringify(options)});
 }
 
-export async function sendMessage(text: string) {
-  return request<{ok: boolean}>('/api/messages', {method: 'POST', body: JSON.stringify({text})});
+export async function getTurn(sessionId: string) {
+  return request<{state: 'idle' | 'running' | 'queued'; sessionId: string; text: string; events: AgentEvent[]; seq: number}>(`/api/agent/turn?session=${encodeURIComponent(sessionId)}`);
 }
 
-export async function stopAgent() {
-  return request<{ok: boolean}>('/api/agent/stop', {method: 'POST', body: '{}'});
+export async function getAgentStatus() {
+  return request<{agents: Array<{sessionId: string; state: string}>; tasks: Task[]; maxRunning: number}>('/api/agent/status');
+}
+
+export async function sendMessage(text: string, sessionId: string) {
+  return request<{ok: boolean; state: 'running' | 'queued'}>('/api/messages', {method: 'POST', body: JSON.stringify({text, sessionId})});
+}
+
+export async function stopAgent(sessionId: string) {
+  return request<{ok: boolean}>('/api/agent/stop', {method: 'POST', body: JSON.stringify({sessionId})});
 }
 
 export function subscribeToEvents(onEvent: (event: AgentEvent) => void, onConnection: (connected: boolean) => void) {

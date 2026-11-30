@@ -1,9 +1,9 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   "mcpServers": {
-    "vimax": {
+    "aimax": {
       "type": "stdio",
-      "command": "vimax",
+      "command": "aimax",
       "args": ["mcp"]
     }
   }

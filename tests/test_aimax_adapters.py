@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from interfaces import Camera, CharacterInScene, ShotBriefDescription, ShotDescription
 from agent_runtime.session_index import SessionIndex
-from agent_runtime.vimax_adapters import ViMaxAdapters
+from agent_runtime.aimax_adapters import AiMaxAdapters
 from agent_runtime.tools import ToolRuntimeContext
 from pipelines.idea2video_pipeline import Idea2VideoPipeline
 from pipelines.script2video_pipeline import Script2VideoPipeline
@@ -150,17 +150,17 @@ class Script2VideoPlanningProgressTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stdout.getvalue(), "")
 
 
-class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
+class AiMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
     def test_build_chat_model_uses_bounded_init_chat_model_kwargs(self):
         fake = FakeInitChatModel()
         with patch.dict("os.environ", {
-            "VIMAX_LLM_API_KEY": "test-key",
-            "VIMAX_LLM_MODEL": "test-model",
-            "VIMAX_LLM_BASE_URL": "https://example.invalid/v1",
-            "VIMAX_LLM_REQUEST_TIMEOUT_SECONDS": "12",
-            "VIMAX_NARRATIVE_MAX_TOKENS": "1234",
-        }), patch("agent_runtime.vimax_adapters.init_chat_model", fake):
-            from agent_runtime.vimax_adapters import _build_chat_model
+            "AIMAX_LLM_API_KEY": "test-key",
+            "AIMAX_LLM_MODEL": "test-model",
+            "AIMAX_LLM_BASE_URL": "https://example.invalid/v1",
+            "AIMAX_LLM_REQUEST_TIMEOUT_SECONDS": "12",
+            "AIMAX_NARRATIVE_MAX_TOKENS": "1234",
+        }), patch("agent_runtime.aimax_adapters.init_chat_model", fake):
+            from agent_runtime.aimax_adapters import _build_chat_model
 
             _build_chat_model()
 
@@ -174,11 +174,11 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_narrative_planning_uses_text_only_pipeline(self):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
-                 patch("agent_runtime.vimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
-                result = await adapter.vimax_narrative_planning({"idea": "moon cat", "user_requirement": "short", "style": "anime"})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
+                 patch("agent_runtime.aimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
+                result = await adapter.aimax_narrative_planning({"idea": "moon cat", "user_requirement": "short", "style": "anime"})
             self.assertTrue(result.ok)
             payload = json.loads(result.content)
             self.assertTrue(payload["ready_for_render"])
@@ -193,30 +193,30 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_script_mode_persists_source_script_for_render(self):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
-            adapter = ViMaxAdapters(Path(tmp), index)
+            adapter = AiMaxAdapters(Path(tmp), index)
             script = "A red ball rolls across a white table."
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
-                result = await adapter.vimax_narrative_planning({"script": script, "user_requirement": "one shot"})
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
+                result = await adapter.aimax_narrative_planning({"script": script, "user_requirement": "one shot"})
             self.assertTrue(result.ok)
             payload = json.loads(result.content)
             root = Path(tmp) / payload["working_dir"]
             self.assertEqual((root / "script2video" / "script.txt").read_text(encoding="utf-8"), script)
             self.assertEqual(index.artifact_checklist(payload["session_id"])["script2video/script.txt"], True)
-            from agent_runtime.vimax_adapters import _load_script_text
+            from agent_runtime.aimax_adapters import _load_script_text
             self.assertEqual(_load_script_text(root), script)
 
 
     async def test_narrative_planning_forwards_pipeline_progress(self):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
-            adapter = ViMaxAdapters(Path(tmp), index)
+            adapter = AiMaxAdapters(Path(tmp), index)
             events = []
-            runtime = ToolRuntimeContext("vimax_narrative_planning", "vimax_narrative_planning", turn_id="turn-test", progress_callback=events.append)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
-                 patch("agent_runtime.vimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
-                result = await adapter.vimax_narrative_planning({"idea": "moon cat"}, runtime)
+            runtime = ToolRuntimeContext("aimax_narrative_planning", "aimax_narrative_planning", turn_id="turn-test", progress_callback=events.append)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
+                 patch("agent_runtime.aimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
+                result = await adapter.aimax_narrative_planning({"idea": "moon cat"}, runtime)
             self.assertTrue(result.ok)
             stages = [event["progress"]["stage"] for event in events if event.get("type") == "tool_progress"]
             self.assertIn("initializing_llm", stages)
@@ -229,11 +229,11 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_plan_scene_failure_marks_session_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
-                 patch("agent_runtime.vimax_adapters.Script2VideoPipeline", FailingScriptPipeline):
-                result = await adapter.vimax_narrative_planning({"idea": "moon cat"})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
+                 patch("agent_runtime.aimax_adapters.Script2VideoPipeline", FailingScriptPipeline):
+                result = await adapter.aimax_narrative_planning({"idea": "moon cat"})
             self.assertFalse(result.ok)
             self.assertEqual(result.metadata["error_type"], "recoverable_planning_step_failed")
             self.assertTrue(result.metadata["retryable"])
@@ -245,11 +245,11 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_narrative_planning_timeout_marks_session_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch.dict("os.environ", {"VIMAX_NARRATIVE_STEP_TIMEOUT_SECONDS": "0.01"}), \
-                 patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", HangingIdeaPipeline):
-                result = await adapter.vimax_narrative_planning({"idea": "moon cat"})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch.dict("os.environ", {"AIMAX_NARRATIVE_STEP_TIMEOUT_SECONDS": "0.01"}), \
+                 patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", HangingIdeaPipeline):
+                result = await adapter.aimax_narrative_planning({"idea": "moon cat"})
             self.assertFalse(result.ok)
             self.assertEqual(result.metadata["error_type"], "recoverable_planning_step_failed")
             session = index.active()
@@ -263,45 +263,96 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
             record = index.create(idea="moon cat", user_requirement="short", style="anime")
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()),                  patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline),                  patch("agent_runtime.vimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
-                result = await adapter.vimax_narrative_planning({})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()),                  patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline),                  patch("agent_runtime.aimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
+                result = await adapter.aimax_narrative_planning({})
             self.assertTrue(result.ok)
             payload = json.loads(result.content)
             self.assertEqual(payload["session_id"], record["session_id"])
             self.assertEqual(index.active()["session_id"], record["session_id"])
 
 
+    async def test_script_project_continues_in_script_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index = SessionIndex(tmp)
+            record = index.create(idea="INT. LAB - NIGHT\nA robot wakes.", style="noir")
+            script_dir = index.working_dir(record["session_id"]) / "script2video"
+            (script_dir / "script.txt").write_text("INT. LAB - NIGHT\nA robot wakes.", encoding="utf-8")
+            adapter = AiMaxAdapters(Path(tmp), index)
+            seen = {}
+
+            class RecordingScriptPipeline(FakeScriptPipeline):
+                async def plan_text_artifacts(self, script, user_requirement, style, characters=None, progress=None, quiet=False):
+                    seen["script"] = script
+                    return await super().plan_text_artifacts(script, user_requirement, style, characters, progress, quiet)
+
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
+                 patch("agent_runtime.aimax_adapters.Script2VideoPipeline", RecordingScriptPipeline):
+                result = await adapter.aimax_narrative_planning({"session_id": record["session_id"]})
+            self.assertTrue(result.ok, result.content)
+            self.assertEqual(seen["script"], "INT. LAB - NIGHT\nA robot wakes.")
+            self.assertTrue((script_dir / "storyboard.json").is_file())
+            self.assertFalse((index.working_dir(record["session_id"]) / "idea2video" / "story.txt").exists())
+
+    async def test_a_path_to_the_saved_source_means_continue_not_a_new_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index = SessionIndex(tmp)
+            record = index.create(idea="INT. LAB - NIGHT\nA robot wakes.")
+            session_id = record["session_id"]
+            script_dir = index.working_dir(session_id) / "script2video"
+            (script_dir / "script.txt").write_text("INT. LAB - NIGHT\nA robot wakes.", encoding="utf-8")
+            adapter = AiMaxAdapters(Path(tmp), index)
+            seen = []
+
+            class RecordingScriptPipeline(FakeScriptPipeline):
+                async def plan_text_artifacts(self, script, user_requirement, style, characters=None, progress=None, quiet=False):
+                    seen.append(script)
+                    return await super().plan_text_artifacts(script, user_requirement, style, characters, progress, quiet)
+
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
+                 patch("agent_runtime.aimax_adapters.Script2VideoPipeline", RecordingScriptPipeline):
+                for source in ("script2video/script.txt", f".working_dir/{session_id}/script2video/script.txt"):
+                    result = await adapter.aimax_narrative_planning({"session_id": session_id, "script": source})
+                    self.assertTrue(result.ok, result.content)
+                    self.assertEqual(json.loads(result.content)["session_id"], session_id)
+            self.assertEqual(seen, ["INT. LAB - NIGHT\nA robot wakes."] * 2)
+            self.assertEqual(list(index.load()["sessions"]), [session_id])
+            # Text that merely looks short is still a real source.
+            self.assertFalse(adapter._names_saved_source(session_id, "A robot wakes."))
+            self.assertFalse(adapter._names_saved_source(session_id, "../../configs/agent.local.yaml"))
+
     async def test_active_session_continuation_preserves_existing_style(self):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
             record = index.create(idea="moon cat", user_requirement="short", style="anime")
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()),                  patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline),                  patch("agent_runtime.vimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
-                result = await adapter.vimax_narrative_planning({"session_id": record["session_id"]})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()),                  patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline),                  patch("agent_runtime.aimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
+                result = await adapter.aimax_narrative_planning({"session_id": record["session_id"]})
             self.assertTrue(result.ok)
             self.assertEqual(index.get(record["session_id"])["style"], "anime")
 
     async def test_new_idea_creates_new_session_instead_of_reusing_active(self):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
-                 patch("agent_runtime.vimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
-                first = await adapter.vimax_narrative_planning({"idea": "moon cat"})
-                second = await adapter.vimax_narrative_planning({"idea": "ocean robot"})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
+                 patch("agent_runtime.aimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
+                first = await adapter.aimax_narrative_planning({"idea": "moon cat"})
+                second = await adapter.aimax_narrative_planning({"idea": "ocean robot"})
             self.assertNotEqual(json.loads(first.content)["session_id"], json.loads(second.content)["session_id"])
 
     async def test_new_idea_initializes_named_empty_active_session(self):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
             empty = index.create(project_name="00")
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
-                 patch("agent_runtime.vimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
-                result = await adapter.vimax_narrative_planning({"idea": "moon cat"})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
+                 patch("agent_runtime.aimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
+                result = await adapter.aimax_narrative_planning({"idea": "moon cat"})
             self.assertTrue(result.ok)
             payload = json.loads(result.content)
             self.assertEqual(payload["session_id"], empty["session_id"])
@@ -314,11 +365,11 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
             old = index.create(idea="old cat")
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
-                 patch("agent_runtime.vimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
-                result = await adapter.vimax_narrative_planning({"session_id": old["session_id"], "idea": "new robot"})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FakeIdeaPipeline), \
+                 patch("agent_runtime.aimax_adapters.Script2VideoPipeline", FakeScriptPipeline):
+                result = await adapter.aimax_narrative_planning({"session_id": old["session_id"], "idea": "new robot"})
             self.assertTrue(result.ok)
             payload = json.loads(result.content)
             self.assertNotEqual(payload["session_id"], old["session_id"])
@@ -331,12 +382,12 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
             target = Path(tmp) / record["working_dir"] / "idea2video" / "scene_0" / "storyboard.json"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('[{"idx": 0, "description": "calm"}]', encoding="utf-8")
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=FakeRevisionModel()):
-                result = await adapter.vimax_narrative_planning({"revision_target": "idea2video/scene_0/storyboard.json", "revision_instruction": "make it oppressive"})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=FakeRevisionModel()):
+                result = await adapter.aimax_narrative_planning({"revision_target": "idea2video/scene_0/storyboard.json", "revision_instruction": "make it oppressive"})
             self.assertTrue(result.ok)
             self.assertIn("more oppressive", target.read_text(encoding="utf-8"))
-            self.assertTrue((Path(tmp) / ".vimax" / "logs" / "revisions.jsonl").exists())
+            self.assertTrue((Path(tmp) / ".aimax" / "logs" / "revisions.jsonl").exists())
             self.assertTrue(index.get(record["session_id"])["stale"]["final_video"])
 
 
@@ -347,8 +398,8 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
             target = Path(tmp) / record["working_dir"] / "idea2video" / "scene_0" / "storyboard.json"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('[]', encoding="utf-8")
-            adapter = ViMaxAdapters(Path(tmp), index)
-            result = await adapter.vimax_narrative_planning({"revision_target": "idea2video/scene_0/storyboard.json"})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            result = await adapter.aimax_narrative_planning({"revision_target": "idea2video/scene_0/storyboard.json"})
             self.assertFalse(result.ok)
             self.assertEqual(result.metadata["error_type"], "missing_revision_instruction")
             self.assertEqual(index.get(record["session_id"])["stage"], "error")
@@ -358,8 +409,8 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
             record = index.create(idea="x")
-            adapter = ViMaxAdapters(Path(tmp), index)
-            result = await adapter.vimax_narrative_planning({"revision_target": "idea2video/scene_0/missing.json", "revision_instruction": "change it"})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            result = await adapter.aimax_narrative_planning({"revision_target": "idea2video/scene_0/missing.json", "revision_instruction": "change it"})
             self.assertFalse(result.ok)
             self.assertEqual(result.metadata["error_type"], "dependency_missing")
             self.assertEqual(index.get(record["session_id"])["stage"], "error")
@@ -376,9 +427,9 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
             (root / "scene_0" / "storyboard.json").write_text("[]", encoding="utf-8")
             (root / "scene_0" / "camera_tree.json").write_text("[]", encoding="utf-8")
             (root / "scene_0" / "shots" / "0" / "shot_description.json").write_text("{}", encoding="utf-8")
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", side_effect=RuntimeError("missing key")):
-                result = await adapter.vimax_render_video({})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", side_effect=RuntimeError("missing key")):
+                result = await adapter.aimax_render_video({})
             self.assertFalse(result.ok)
             self.assertEqual(result.metadata["error_type"], "render_failed")
             self.assertIn("missing key", result.content)
@@ -396,12 +447,12 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
             (root / "scene_0" / "storyboard.json").write_text("[]", encoding="utf-8")
             (root / "scene_0" / "camera_tree.json").write_text("[]", encoding="utf-8")
             (root / "scene_0" / "shots" / "0" / "shot_description.json").write_text("{}", encoding="utf-8")
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters._build_image_generator", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters._build_video_generator", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", FailRenderIdeaPipeline):
-                result = await adapter.vimax_render_video({})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters._build_image_generator", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters._build_video_generator", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FailRenderIdeaPipeline):
+                result = await adapter.aimax_render_video({})
             self.assertFalse(result.ok)
             self.assertEqual(result.metadata["error_type"], "render_failed")
             self.assertIn("render failed", result.content)
@@ -426,12 +477,12 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
             (root / "scene_0" / "storyboard.json").write_text("[]", encoding="utf-8")
             (root / "scene_0" / "camera_tree.json").write_text("[]", encoding="utf-8")
             (root / "scene_0" / "shots" / "0" / "shot_description.json").write_text("{}", encoding="utf-8")
-            adapter = ViMaxAdapters(Path(tmp), index)
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters._build_image_generator", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters._build_video_generator", return_value=object()), \
-                 patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", FailRender403IdeaPipeline):
-                result = await adapter.vimax_render_video({})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters._build_image_generator", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters._build_video_generator", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", FailRender403IdeaPipeline):
+                result = await adapter.aimax_render_video({})
             self.assertFalse(result.ok)
             self.assertFalse(result.metadata["retryable"])
             self.assertIn("<redacted>", result.metadata["error"])
@@ -453,10 +504,10 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
             (root / "scene_0" / "storyboard.json").write_text("[]", encoding="utf-8")
             (root / "scene_0" / "camera_tree.json").write_text("[]", encoding="utf-8")
             (root / "scene_0" / "shots" / "0" / "shot_description.json").write_text("{}", encoding="utf-8")
-            adapter = ViMaxAdapters(Path(tmp), index)
+            adapter = AiMaxAdapters(Path(tmp), index)
             stdout = io.StringIO()
-            with patch("agent_runtime.vimax_adapters._build_chat_model", return_value=object()),                  patch("agent_runtime.vimax_adapters._build_image_generator", return_value=object()),                  patch("agent_runtime.vimax_adapters._build_video_generator", return_value=object()),                  patch("agent_runtime.vimax_adapters.Idea2VideoPipeline", NoisyRenderIdeaPipeline),                  contextlib.redirect_stdout(stdout):
-                result = await adapter.vimax_render_video({})
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()),                  patch("agent_runtime.aimax_adapters._build_image_generator", return_value=object()),                  patch("agent_runtime.aimax_adapters._build_video_generator", return_value=object()),                  patch("agent_runtime.aimax_adapters.Idea2VideoPipeline", NoisyRenderIdeaPipeline),                  contextlib.redirect_stdout(stdout):
+                result = await adapter.aimax_render_video({})
             self.assertTrue(result.ok)
             self.assertNotIn("NOISE_FROM_RENDER_PIPELINE", stdout.getvalue())
 
@@ -464,7 +515,7 @@ class ViMaxAdapterTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
             index.create(idea="x")
-            adapter = ViMaxAdapters(Path(tmp), index)
-            result = await adapter.vimax_render_video({})
+            adapter = AiMaxAdapters(Path(tmp), index)
+            result = await adapter.aimax_render_video({})
             self.assertFalse(result.ok)
             self.assertEqual(result.metadata["error_type"], "dependency_missing")

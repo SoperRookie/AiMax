@@ -9,13 +9,13 @@ from agent_runtime.mcp_jobs import MCPJobs, run_worker
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Serve ViMax over MCP stdio.")
+    parser = argparse.ArgumentParser(description="Serve AiMax over MCP stdio.")
     parser.add_argument("--worker", metavar="JOB_ID", help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         jobs = MCPJobs(Path.cwd(), worker_entry=Path(__file__).resolve())
     except RuntimeError as exc:
-        parser.exit(1, f"vimax mcp: {exc}\n")
+        parser.exit(1, f"aimax mcp: {exc}\n")
     if args.worker:
         return run_worker(jobs, args.worker, json.load(sys.stdin))
     try:
@@ -23,7 +23,7 @@ def main() -> int:
     except ModuleNotFoundError as exc:
         if exc.name != "mcp":
             raise
-        parser.exit(1, 'vimax mcp: install the MCP extra, e.g. uv tool install "vimax[mcp]".\n')
+        parser.exit(1, 'aimax mcp: install the MCP extra, e.g. uv tool install "aimax[mcp]".\n')
     build_server(jobs).run(transport="stdio")
     return 0
 

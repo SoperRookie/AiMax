@@ -26,11 +26,11 @@ class FakeAdapters:
         self.workspace = workspace
         self.sessions = sessions
 
-    async def vimax_narrative_planning(self, args, runtime):
+    async def aimax_narrative_planning(self, args, runtime):
         assert ("script" in args) != ("idea" in args)
         return await self._plan(args, runtime, "script2video" if "script" in args else "idea2video")
 
-    async def vimax_novel_planning(self, args, runtime):
+    async def aimax_novel_planning(self, args, runtime):
         assert "novel_text" in args
         return await self._plan(args, runtime, "novel2video")
 
@@ -44,7 +44,7 @@ class FakeAdapters:
         target.write_text('{"description":"A quiet station"}', encoding="utf-8")
         return ToolResult("plan", True, "", {"session_id": session})
 
-    async def vimax_render_video(self, args, runtime):
+    async def aimax_render_video(self, args, runtime):
         session = args["session_id"]
         root = self.sessions.working_dir(session)
         if not (root / "script2video/storyboard.json").is_file():
@@ -72,7 +72,7 @@ class FakeLLM:
         ])
 
 
-@unittest.skipUnless(Client is not None and os.name == "posix", "requires the MCP extra and a POSIX host")
+@unittest.skipUnless(Client is not None, "requires the MCP extra")
 class TestMCPServer(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -93,7 +93,7 @@ class TestMCPServer(unittest.IsolatedAsyncioTestCase):
     async def finish(self, client, job_id):
         async with asyncio.timeout(20):
             while True:
-                state = await self.call(client, "vimax_status", {"job_id": job_id})
+                state = await self.call(client, "aimax_status", {"job_id": job_id})
                 if state["status"] not in {"queued", "running"}:
                     return state
                 await asyncio.sleep(0.1)
@@ -101,19 +101,23 @@ class TestMCPServer(unittest.IsolatedAsyncioTestCase):
     async def test_confirmation_detached_worker_and_delegated_agent(self):
         async with Client(self.params) as client:
             tools = (await client.list_tools()).tools
-            self.assertEqual({t.name for t in tools}, {"vimax_plan", "vimax_render", "vimax_status", "vimax_agent"})
-            self.assertTrue(next(t for t in tools if t.name == "vimax_status").annotations.read_only_hint)
+            self.assertEqual({t.name for t in tools}, {"aimax_plan", "aimax_render", "aimax_status", "aimax_agent"})
+            self.assertTrue(next(t for t in tools if t.name == "aimax_status").annotations.read_only_hint)
             inputs = {"workflow": "script2video", "source": "EXT. STATION - DAY"}
-            denied = await self.call(client, "vimax_plan", inputs)
+            denied = await self.call(client, "aimax_plan", inputs)
             self.assertEqual(denied["status"], "confirmation_required")
             self.assertEqual(list((self.workspace / ".working_dir").iterdir()), [])
-            result = await client.call_tool("vimax_plan", {**inputs, "confirmed": "true"})
+            result = await client.call_tool("aimax_plan", {**inputs, "confirmed": "true"})
             self.assertTrue(result.is_error)
-            accepted = await self.call(client, "vimax_plan", {**inputs, "confirmed": True})
+            accepted = await self.call(client, "aimax_plan", {**inputs, "confirmed": True})
             self.assertEqual(accepted["status"], "queued")
-            busy = await self.call(client, "vimax_plan", {**inputs, "confirmed": True})
+            busy = await self.call(client, "aimax_plan", {**inputs, "confirmed": True})
             self.assertEqual(busy["status"], "busy")
             self.assertEqual(busy["job_id"], accepted["job_id"])
+            if os.name == "nt":
+                # This test client puts the server in a kill-on-close job object that
+                # forbids breakaway, so on Windows the worker cannot outlive it.
+                await self.finish(client, accepted["job_id"])
 
         async with Client(self.params) as client:
             planned = await self.finish(client, accepted["job_id"])
@@ -121,14 +125,14 @@ class TestMCPServer(unittest.IsolatedAsyncioTestCase):
             session = planned["session_id"]
             storyboard = planned["artifacts"][0]
             self.assertTrue(storyboard.endswith("script2video/storyboard.json"))
-            self.assertEqual((await self.call(client, "vimax_render", {"session_id": session}))["status"], "confirmation_required")
+            self.assertEqual((await self.call(client, "aimax_render", {"session_id": session}))["status"], "confirmation_required")
 
-            agent = await self.call(client, "vimax_agent", {"session_id": session, "prompt": storyboard})
+            agent = await self.call(client, "aimax_agent", {"session_id": session, "prompt": storyboard})
             answer = await self.finish(client, agent["job_id"])
             self.assertEqual(answer["status"], "succeeded", answer)
             self.assertEqual(answer["answer"], "The storyboard opens at a quiet station.")
 
-            render = await self.call(client, "vimax_render", {"session_id": session, "confirmed": True})
+            render = await self.call(client, "aimax_render", {"session_id": session, "confirmed": True})
             rendered = await self.finish(client, render["job_id"])
             self.assertEqual(rendered["status"], "succeeded", rendered)
             self.assertTrue((self.workspace / rendered["final_video_path"]).is_file())
@@ -136,15 +140,15 @@ class TestMCPServer(unittest.IsolatedAsyncioTestCase):
     async def test_other_workflows_and_render_dependency_failure(self):
         async with Client(self.params) as client:
             for workflow in ("idea2video", "novel2video"):
-                job = await self.call(client, "vimax_plan", {"workflow": workflow, "source": "Fiction", "confirmed": True})
+                job = await self.call(client, "aimax_plan", {"workflow": workflow, "source": "Fiction", "confirmed": True})
                 self.assertEqual(job["status"], "queued", job)
                 final = await self.finish(client, job["job_id"])
                 self.assertEqual(final["status"], "succeeded", final)
                 self.assertTrue(final["artifacts"][0].endswith(f"{workflow}/storyboard.json"))
-            render = await self.call(client, "vimax_render", {"session_id": final["session_id"], "confirmed": True})
+            render = await self.call(client, "aimax_render", {"session_id": final["session_id"], "confirmed": True})
             failed = await self.finish(client, render["job_id"])
             self.assertEqual((failed["status"], failed["error"]), ("failed", "dependency_missing"))
-            self.assertEqual((await self.call(client, "vimax_status", {"job_id": "../secret"}))["status"], "not_found")
+            self.assertEqual((await self.call(client, "aimax_status", {"job_id": "../secret"}))["status"], "not_found")
 
     def test_scoped_document_read(self):
         from agent_runtime.mcp_agent import _artifact_tools
@@ -168,7 +172,7 @@ if __name__ == "__main__":
     jobs = MCPJobs(Path.cwd(), worker_entry=Path(__file__).resolve())
     if len(sys.argv) > 1 and sys.argv[1] == "--worker":
         with (
-            patch("agent_runtime.vimax_adapters.ViMaxAdapters", FakeAdapters),
+            patch("agent_runtime.aimax_adapters.AiMaxAdapters", FakeAdapters),
             patch("agent_runtime.mcp_agent.llm_api_key", return_value="test"),
             patch("agent_runtime.mcp_agent.OpenAICompatibleLLM", FakeLLM),
         ):

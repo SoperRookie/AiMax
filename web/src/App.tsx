@@ -1,7 +1,10 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowUp,
+  BookOpen,
   Brain,
+  Lightbulb,
+  ScrollText,
   Braces,
   CircleStop,
   Clock3,
@@ -12,6 +15,7 @@ import {
   FolderPlus,
   Files,
   Image as ImageIcon,
+  Languages,
   Menu,
   Moon,
   PanelLeftClose,
@@ -21,7 +25,9 @@ import {
   Save,
   Search,
   Settings,
+  SlidersHorizontal,
   ListChecks,
+  ListTodo,
   Terminal,
   Trash2,
   Sun,
@@ -30,16 +36,29 @@ import {
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {deleteSession, getAgentConfig, getArtifacts, getHistory, getSessions, saveAgentConfig, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
+import {deleteSession, getAgentConfig, getAgentStatus, getArtifacts, getGenerationSettings, getHistory, getSessions, getTurn, saveAgentConfig, saveGenerationSettings, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
 import {ArtifactsView, StoryboardPanel} from './ArtifactViews';
 import {applyAgentEvent, appendLocalUser, composeAgentPrompt, createChatState, humanize} from './events';
+import {CONTINUE_PROMPT, DEFAULT_GENERATION_SETTINGS, RENDER_PROMPT, MODES, flowSteps, nextAction, type GenerationSettings} from './flow';
+import {FlowStepper, GenerationOptions, GenerationSettingsDialog, ModePicker} from './FlowViews';
+import {LANG_STORAGE_KEY, LANGUAGES, resolveLang, setLang as applyLang, t, tl, type Lang} from './i18n';
 import {matchingSlashCommands, shouldShowSlashCommands, type SlashCommandMatch} from './slashCommands';
 import {applyTheme, resolveTheme, THEME_STORAGE_KEY, type Theme} from './theme';
-import type {AgentConfig, AgentEvent, Artifact, ChatState, ConfigSection, Message, SessionSummary, WorkspaceUpload} from './types';
+import type {AgentConfig, AgentEvent, Artifact, ChatState, ConfigSection, Message, SessionSummary, Task, WorkspaceUpload} from './types';
 
 const CONTEXT_TARGET = 160_000;
 
-type WorkspaceView = 'workspace' | 'artifacts' | 'settings';
+function initialLang(): Lang {
+  let stored: string | null = null;
+  try {
+    stored = window.localStorage.getItem(LANG_STORAGE_KEY);
+  } catch {
+    // Local storage can be unavailable in hardened browser contexts.
+  }
+  return resolveLang(stored, window.navigator.language);
+}
+
+type WorkspaceView = 'workspace' | 'tasks' | 'artifacts' | 'settings';
 
 export default function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -47,12 +66,18 @@ export default function App() {
   const [chat, setChat] = useState<ChatState>(() => createChatState());
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('workspace');
-  const [agentReady, setAgentReady] = useState(false);
+  // Projects whose agent process is up, and what each is doing; other projects keep working in the background.
+  const [agentSessions, setAgentSessions] = useState<Set<string>>(() => new Set());
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [maxRunning, setMaxRunning] = useState(2);
+  const selectedRef = useRef('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [storyboardPanelOpen, setStoryboardPanelOpen] = useState(false);
   const [storyboardCount, setStoryboardCount] = useState(0);
   const [theme, setTheme] = useState<Theme>(() => resolveTheme(document.documentElement.dataset.theme, false));
+  const [lang, setLang] = useState<Lang>(initialLang);
+  applyLang(lang);
   const [draft, setDraft] = useState('');
   const [workspaceUploads, setWorkspaceUploads] = useState<WorkspaceUpload[]>([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
@@ -61,12 +86,23 @@ export default function App() {
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectError, setNewProjectError] = useState('');
   const [creatingProject, setCreatingProject] = useState(false);
+  const [newProjectSettings, setNewProjectSettings] = useState<GenerationSettings>(DEFAULT_GENERATION_SETTINGS);
+  const [generation, setGeneration] = useState<GenerationSettings>(DEFAULT_GENERATION_SETTINGS);
+  const [generationDraft, setGenerationDraft] = useState<GenerationSettings>(DEFAULT_GENERATION_SETTINGS);
+  const [generationOpen, setGenerationOpen] = useState(false);
+  const [generationSaving, setGenerationSaving] = useState(false);
+  const [generationError, setGenerationError] = useState('');
   const [pendingDelete, setPendingDelete] = useState<SessionSummary>();
   const [deleting, setDeleting] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Events up to this sequence number are already part of the loaded conversation.
+  const appliedSeqRef = useRef(0);
 
+  selectedRef.current = selectedSessionId;
+  const agentReady = agentSessions.has(selectedSessionId);
+  const selectedTask = tasks.find((task) => task.sessionId === selectedSessionId);
   const selectedSession = sessions.find((session) => session.sessionId === selectedSessionId);
   const slashMatches = useMemo(() => matchingSlashCommands(draft), [draft]);
   const showSlashCommands = shouldShowSlashCommands(draft, chat.busy);
@@ -86,6 +122,14 @@ export default function App() {
     }
   }, [theme]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {
+      // Language still applies when persistence is unavailable.
+    }
+  }, [lang]);
+
   const refreshSessions = useCallback(async () => {
     const state = await getSessions();
     setSessions(state.sessions);
@@ -104,23 +148,51 @@ export default function App() {
   useEffect(() => subscribeToEvents((event) => {
     if (event.type === 'sessions_changed') {
       setSessions(event.sessions || []);
-      if (event.activeSessionId) setSelectedSessionId(event.activeSessionId);
       return;
     }
-    if (event.type === 'bridge_status') {
-      if (event.status === 'ready' || event.status === 'starting') setAgentReady(true);
-      if (event.status === 'stopped' || event.status === 'error') setAgentReady(false);
+    if (event.type === 'tasks') {
+      setTasks(event.tasks || []);
+      return;
     }
+    if (event.type === 'bridge_status' && event.sessionId) {
+      const sessionId = event.sessionId;
+      const up = event.status === 'ready' || event.status === 'starting';
+      setAgentSessions((current) => {
+        if (current.has(sessionId) === up) return current;
+        const next = new Set(current);
+        if (up) next.add(sessionId);
+        else next.delete(sessionId);
+        return next;
+      });
+    }
+    // Everything below is about the conversation on screen; background projects report through the task list.
+    if (event.sessionId && event.sessionId !== selectedRef.current) return;
     if (event.type === 'session') {
       const sessionId = event.session?.active_session_id || event.session?.session?.session_id || '';
       if (sessionId) {
+        // The agent moved this conversation to a new session (a new idea in an old project): follow it.
         setSelectedSessionId(sessionId);
+        setAgentSessions((current) => new Set(current).add(sessionId));
         void refreshSessions();
         void refreshArtifacts(sessionId);
       }
     }
+    if (event.seq && event.seq <= appliedSeqRef.current) return;
     setChat((current) => applyAgentEvent(current, event));
   }, () => undefined), [refreshArtifacts, refreshSessions]);
+
+  /** A project's conversation: finished turns from the history, plus the turn still running, if any. */
+  const loadConversation = useCallback(async (sessionId: string) => {
+    const [history, live] = await Promise.all([getHistory(sessionId), getTurn(sessionId).catch(() => null)]);
+    let state = createChatState(history.messages);
+    if (live && live.state !== 'idle') {
+      state = appendLocalUser(state, live.text);
+      for (const event of live.events) state = applyAgentEvent(state, event);
+      state = {...state, busy: true};
+    }
+    if (live) appliedSeqRef.current = live.seq;
+    return state;
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -129,14 +201,16 @@ export default function App() {
         const state = await refreshSessions();
         if (cancelled || !state.activeSessionId) return;
         setSelectedSessionId(state.activeSessionId);
-        const [history] = await Promise.all([
-          getHistory(state.activeSessionId),
+        const [conversation, status] = await Promise.all([
+          loadConversation(state.activeSessionId),
+          getAgentStatus(),
           refreshArtifacts(state.activeSessionId),
-          startAgent({sessionId: state.activeSessionId}),
         ]);
         if (!cancelled) {
-          setChat(createChatState(history.messages));
-          setAgentReady(true);
+          setChat(conversation);
+          setTasks(status.tasks);
+          setMaxRunning(status.maxRunning);
+          setAgentSessions(new Set(status.agents.map((agent) => agent.sessionId)));
         }
       } catch (error) {
         if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error));
@@ -145,7 +219,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [refreshArtifacts, refreshSessions]);
+  }, [loadConversation, refreshArtifacts, refreshSessions]);
 
   useEffect(() => {
     if (!runningRender || !selectedSessionId) return;
@@ -175,6 +249,59 @@ export default function App() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, [selectedSessionId]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setGeneration(DEFAULT_GENERATION_SETTINGS);
+    if (!selectedSessionId) return;
+    getGenerationSettings(selectedSessionId)
+      .then((payload) => {
+        if (!cancelled) setGeneration(payload.settings);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSessionId]);
+
+  const steps = useMemo(
+    () => flowSteps({
+      hasProject: Boolean(selectedSessionId),
+      mode: generation.mode,
+      hasConversation: chat.messages.length > 0,
+      artifactPaths: artifacts.map((artifact) => artifact.path),
+    }),
+    [artifacts, chat.messages.length, generation.mode, selectedSessionId],
+  );
+
+  function openGenerationDialog() {
+    setGenerationDraft(generation);
+    setGenerationError('');
+    setGenerationOpen(true);
+  }
+
+  async function saveGeneration() {
+    if (!selectedSessionId || generationSaving) return;
+    setGenerationSaving(true);
+    setGenerationError('');
+    try {
+      const modeChanged = generationDraft.mode !== generation.mode;
+      const payload = await saveGenerationSettings(selectedSessionId, generationDraft);
+      setGeneration(payload.settings);
+      setGenerationOpen(false);
+      if (modeChanged && !draft.trim() && chat.messages.length === 0) fillDraft(t(MODES.find((item) => item.key === payload.settings.mode)?.prompt ?? ''));
+    } catch (error) {
+      setGenerationError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setGenerationSaving(false);
+    }
+  }
+
+  function fillDraft(text: string) {
+    setWorkspaceView('workspace');
+    setDraft(text);
+    textareaRef.current?.focus();
+  }
+
   async function openSession(sessionId: string) {
     if (!sessionId || sessionId === selectedSessionId) {
       setMobileSidebarOpen(false);
@@ -185,13 +312,8 @@ export default function App() {
     setMobileSidebarOpen(false);
     setChat(createChatState());
     try {
-      const [history] = await Promise.all([
-        getHistory(sessionId),
-        refreshArtifacts(sessionId),
-        startAgent({sessionId}),
-      ]);
-      setChat(createChatState(history.messages));
-      setAgentReady(true);
+      await refreshArtifacts(sessionId);
+      setChat(await loadConversation(sessionId));
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : String(error));
     }
@@ -199,28 +321,32 @@ export default function App() {
 
   function openNewProjectDialog() {
     setNewProjectName('');
+    setNewProjectSettings(DEFAULT_GENERATION_SETTINGS);
     setNewProjectError('');
     setNewProjectOpen(true);
   }
 
   async function newProject() {
     const projectName = newProjectName.trim();
-    if (!projectName || creatingProject) return;
+    if (!projectName || !newProjectSettings.mode || creatingProject) return;
     setCreatingProject(true);
     setNewProjectError('');
     setLoadError('');
     setMobileSidebarOpen(false);
     try {
-      await startAgent({newSession: true, projectName});
-      setAgentReady(true);
-      await new Promise((resolve) => window.setTimeout(resolve, 450));
-      const state = await refreshSessions();
-      setSelectedSessionId(state.activeSessionId);
+      const {sessionId} = await startAgent({newSession: true, projectName});
+      setAgentSessions((current) => new Set(current).add(sessionId));
+      await refreshSessions();
+      setSelectedSessionId(sessionId);
       setChat(createChatState());
       setArtifacts([]);
       setWorkspaceView('workspace');
+      const saved = await saveGenerationSettings(sessionId, newProjectSettings);
+      setGeneration(saved.settings);
       setNewProjectOpen(false);
       setNewProjectName('');
+      // The mode's opening line goes into the composer for the user to finish.
+      setDraft(t(MODES.find((item) => item.key === newProjectSettings.mode)?.prompt ?? ''));
       textareaRef.current?.focus();
     } catch (error) {
       setNewProjectError(error instanceof Error ? error.message : String(error));
@@ -236,12 +362,16 @@ export default function App() {
     setDraft('');
     setChat((current) => appendLocalUser(current, text));
     try {
-      if (!agentReady) {
-        await startAgent(selectedSessionId ? {sessionId: selectedSessionId} : {newSession: true});
-        setAgentReady(true);
+      // Starting is a no-op for a project whose agent is already up, including one working in the background.
+      const {sessionId} = await startAgent(selectedSessionId ? {sessionId: selectedSessionId} : {newSession: true});
+      setAgentSessions((current) => new Set(current).add(sessionId));
+      if (sessionId !== selectedSessionId) {
+        setSelectedSessionId(sessionId);
+        selectedRef.current = sessionId;
+        void refreshSessions();
       }
       const outbound = composeAgentPrompt(text, workspaceUploads.map((file) => file.path));
-      await sendMessage(outbound);
+      await sendMessage(outbound, sessionId);
       setWorkspaceUploads([]);
     } catch (error) {
       const event: AgentEvent = {type: 'error', message: error instanceof Error ? error.message : String(error)};
@@ -253,7 +383,7 @@ export default function App() {
     const sessionId = selectedSessionId;
     if (!files?.length) return;
     if (!sessionId) {
-      setLoadError('Create or select a project before uploading files');
+      setLoadError(t('Create or select a project before uploading files'));
       return;
     }
     setUploadingFiles(true);
@@ -279,8 +409,7 @@ export default function App() {
   }
 
   async function stop() {
-    await stopAgent();
-    setAgentReady(false);
+    await stopAgent(selectedSessionId);
     setChat((current) => ({...current, busy: false}));
   }
 
@@ -298,7 +427,6 @@ export default function App() {
         setSelectedSessionId('');
         setChat(createChatState());
         setArtifacts([]);
-        setAgentReady(false);
         if (state.activeSessionId) await openSession(state.activeSessionId);
       }
     } catch (error) {
@@ -309,6 +437,9 @@ export default function App() {
   }
 
   const contextPercent = Math.min(100, Math.round((chat.promptTokens / CONTEXT_TARGET) * 100));
+  // The index still says "planning" or "rendering" for work that was cut short.
+  const interrupted = Boolean(selectedSession) && isWorkingStage(selectedSession?.stage || '') && !selectedTask && !chat.busy && !draft.trim();
+  const queuedAhead = selectedTask?.state === 'queued' ? tasks.filter((task) => task.state === 'queued').findIndex((task) => task.sessionId === selectedSessionId) : -1;
   const hasConversation = chat.messages.length > 0;
 
   return (
@@ -319,6 +450,13 @@ export default function App() {
         sessions={sessions}
         selectedSessionId={selectedSessionId}
         activeView={workspaceView}
+        theme={theme}
+        tasks={tasks}
+        onTasks={() => {
+          setWorkspaceView('tasks');
+          setMobileSidebarOpen(false);
+        }}
+        agentState={chat.busy ? 'busy' : agentReady ? 'ready' : 'offline'}
         onToggle={() => setSidebarOpen((value) => !value)}
         onMobileClose={() => setMobileSidebarOpen(false)}
         onNew={openNewProjectDialog}
@@ -339,56 +477,95 @@ export default function App() {
       />
 
       <main className="workspace-main">
-        {workspaceView === 'workspace' ? (
-          <div className="workspace-utility-bar">
-            <button className="icon-button mobile-only" onClick={() => setMobileSidebarOpen(true)} aria-label="Open navigation">
+        <header className="workspace-header">
+          <div className="workspace-title-row">
+            <button className="icon-button mobile-only" onClick={() => setMobileSidebarOpen(true)} aria-label={t('Open navigation')}>
               <Menu size={19} />
             </button>
             {!sidebarOpen && (
-              <button className="icon-button desktop-only" onClick={() => setSidebarOpen(true)} aria-label="Open navigation">
+              <button className="icon-button desktop-only" onClick={() => setSidebarOpen(true)} aria-label={t('Open navigation')}>
                 <PanelLeftOpen size={18} />
               </button>
             )}
-            <span className="workspace-utility-spacer" />
-            <div className="workspace-utility-actions">
-              <ThemeToggle theme={theme} onToggle={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} />
-              <button className="icon-button artifact-toggle" onClick={() => setStoryboardPanelOpen((value) => !value)} aria-label="Toggle storyboard preview">
+            <div className="workspace-title-copy">
+              <strong>
+                {workspaceView === 'settings' ? t('Settings') : workspaceView === 'tasks' ? t('Tasks') : workspaceView === 'artifacts' ? t('Artifacts') : selectedSession ? sessionTitle(selectedSession) : t('New video')}
+              </strong>
+              {workspaceView === 'settings' && <span>configs/agent.local.yaml</span>}
+              {workspaceView === 'artifacts' && selectedSession && <span>{sessionTitle(selectedSession)}</span>}
+              {workspaceView === 'workspace' && selectedSession && (
+                <span className={`stage-badge tone-${stageTone(shownStage(selectedSession, tasks))}`}>{stageLabel(shownStage(selectedSession, tasks))}</span>
+              )}
+            </div>
+          </div>
+          <div className="workspace-header-actions">
+            <label className="icon-button lang-toggle" title={t('Switch language')}>
+              <Languages size={16} />
+              <select
+                value={lang}
+                onChange={(event) => setLang(event.target.value as Lang)}
+                aria-label={t('Switch language')}
+              >
+                {LANGUAGES.map((language) => <option key={language.code} value={language.code}>{language.label}</option>)}
+              </select>
+            </label>
+            <ThemeToggle theme={theme} onToggle={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} />
+            {workspaceView === 'workspace' && selectedSessionId && (
+              <button className="icon-button" onClick={openGenerationDialog} aria-label={t('Generation settings')} title={t('Generation settings')}>
+                <SlidersHorizontal size={17} />
+              </button>
+            )}
+            {workspaceView === 'workspace' && (
+              <button
+                className={`icon-button artifact-toggle ${storyboardPanelOpen ? 'is-active' : ''}`}
+                onClick={() => setStoryboardPanelOpen((value) => !value)}
+                aria-label={t('Toggle storyboard preview')}
+                aria-pressed={storyboardPanelOpen}
+                title={t('Storyboard')}
+              >
                 <PanelRight size={18} />
                 {storyboardCount > 0 && <span className="count-badge">{storyboardCount}</span>}
               </button>
-            </div>
+            )}
           </div>
-        ) : (
-          <header className="workspace-header">
-            <div className="workspace-title-row">
-              <button className="icon-button mobile-only" onClick={() => setMobileSidebarOpen(true)} aria-label="Open navigation">
-                <Menu size={19} />
-              </button>
-              {!sidebarOpen && (
-                <button className="icon-button desktop-only" onClick={() => setSidebarOpen(true)} aria-label="Open navigation">
-                  <PanelLeftOpen size={18} />
-                </button>
-              )}
-              <div className="workspace-title-copy">
-                <strong>{workspaceView === 'settings' ? 'Settings' : 'Artifacts'}</strong>
-                {workspaceView === 'settings' && <span>configs/agent.local.yaml</span>}
-              </div>
-            </div>
-            <ThemeToggle theme={theme} onToggle={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')} />
-          </header>
+        </header>
+
+        {workspaceView === 'workspace' && (
+          <FlowStepper
+            steps={steps}
+            action={chat.busy ? null : nextAction(steps, generation.mode, chat.messages.length > 0)}
+            onAction={fillDraft}
+            onOpenSettings={selectedSessionId ? openGenerationDialog : openNewProjectDialog}
+          />
         )}
 
         {workspaceView === 'workspace' ? (
           <div className="conversation" ref={scrollRef}>
             {!hasConversation ? (
-              <EmptyState theme={theme} />
+              <EmptyState theme={theme} started={steps.some((step) => step.key === 'create' && step.status === 'done')} onPick={(text) => {
+                setDraft(text);
+                textareaRef.current?.focus();
+              }} />
             ) : (
               <div className="message-stream">
                 {chat.messages.map((message) => <MessageRow key={message.id} message={message} />)}
-                {chat.busy && <ThinkingRow messages={chat.messages} />}
+                {chat.busy && (queuedAhead >= 0 ? <QueuedRow ahead={queuedAhead} /> : <ThinkingRow messages={chat.messages} />)}
               </div>
             )}
           </div>
+        ) : workspaceView === 'tasks' ? (
+          <TasksView
+            tasks={tasks}
+            sessions={sessions}
+            maxRunning={maxRunning}
+            onOpen={(sessionId) => {
+              setWorkspaceView('workspace');
+              void openSession(sessionId);
+            }}
+            onStop={(sessionId) => void stopAgent(sessionId).then(() => {
+              if (sessionId === selectedSessionId) setChat((current) => ({...current, busy: false}));
+            })}
+          />
         ) : workspaceView === 'artifacts' ? (
           <ArtifactsView session={selectedSession} artifacts={artifacts} />
         ) : (
@@ -399,7 +576,13 @@ export default function App() {
           {loadError && (
             <div className="inline-error" role="alert">
               <span>{loadError}</span>
-              <button onClick={() => setLoadError('')} aria-label="Dismiss error"><X size={15} /></button>
+              <button onClick={() => setLoadError('')} aria-label={t('Dismiss error')}><X size={15} /></button>
+            </div>
+          )}
+          {interrupted && (
+            <div className="inline-notice" role="status">
+              <span>{t('This project was stopped partway. Everything generated so far is kept.')}</span>
+              <button onClick={() => fillDraft(t(selectedSession?.stage === 'rendering' ? RENDER_PROMPT : CONTINUE_PROMPT))}>{t('Continue')}</button>
             </div>
           )}
           {showSlashCommands && <SlashCommandMenu matches={slashMatches} contextPercent={contextPercent} onSelect={(command) => {
@@ -422,8 +605,8 @@ export default function App() {
                   void submit();
                 }
               }}
-              placeholder="Describe what you want to make"
-              aria-label="Message ViMax"
+              placeholder={t('Describe what you want to make')}
+              aria-label={t('Message AiMax')}
               disabled={chat.busy}
               rows={1}
             />
@@ -436,13 +619,13 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setWorkspaceUploads((current) => current.filter((item) => item.path !== file.path))}
-                      aria-label={`Remove ${file.name} from this message`}
+                      aria-label={t('Remove {name} from this message', {name: file.name})}
                     >
                       <X size={12} />
                     </button>
                   </span>
                 ))}
-                {uploadingFiles && <span className="composer-uploading">Uploading…</span>}
+                {uploadingFiles && <span className="composer-uploading">{t('Uploading…')}</span>}
               </div>
             )}
             <div className="composer-controls">
@@ -459,17 +642,21 @@ export default function App() {
                 className="composer-add"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={!selectedSessionId || uploadingFiles || chat.busy}
-                aria-label="Upload files to workspace"
+                aria-label={t('Upload files to workspace')}
                 aria-busy={uploadingFiles}
-                title={selectedSessionId ? 'Upload files to workspace' : 'Create or select a project first'}
+                title={selectedSessionId ? t('Upload files to workspace') : t('Create or select a project first')}
               >
                 <Plus size={20} />
               </button>
+              <span className="composer-hint">
+                {chat.busy ? t('Working…') : <><kbd>Enter</kbd> {t('to send')} · <kbd>Shift</kbd>+<kbd>Enter</kbd> {t('for a new line')} · <kbd>/</kbd> {t('for commands')}</>}
+              </span>
               <div className="composer-spacer" />
+              {chat.promptTokens > 0 && <span className="composer-context" title={t('Context window used')}>{t('{n}% context', {n: contextPercent})}</span>}
               {chat.busy ? (
-                <button className="send-button stop" onClick={() => void stop()} aria-label="Stop generation"><CircleStop size={18} /></button>
+                <button className="send-button stop" onClick={() => void stop()} aria-label={t('Stop generation')}><CircleStop size={18} /></button>
               ) : (
-                <button className="send-button" onClick={() => void submit()} disabled={!draft.trim() || uploadingFiles} aria-label="Send message"><ArrowUp size={19} /></button>
+                <button className="send-button" onClick={() => void submit()} disabled={!draft.trim() || uploadingFiles} aria-label={t('Send message')}><ArrowUp size={19} /></button>
               )}
             </div>
           </div>
@@ -489,11 +676,22 @@ export default function App() {
         onCancel={() => !deleting && setPendingDelete(undefined)}
         onConfirm={() => void confirmDelete()}
       />
+      <GenerationSettingsDialog
+        open={generationOpen}
+        value={generationDraft}
+        saving={generationSaving}
+        error={generationError}
+        onChange={setGenerationDraft}
+        onCancel={() => setGenerationOpen(false)}
+        onSave={() => void saveGeneration()}
+      />
       <NewProjectDialog
         open={newProjectOpen}
         name={newProjectName}
         error={newProjectError}
         creating={creatingProject}
+        settings={newProjectSettings}
+        onSettingsChange={setNewProjectSettings}
         onNameChange={(value) => {
           setNewProjectName(value);
           setNewProjectError('');
@@ -509,12 +707,22 @@ export default function App() {
   );
 }
 
-function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onToggle, onMobileClose, onNew, onSelect, onWorkspace, onArtifacts, onSettings, onDelete}: {
+const AGENT_STATE_LABELS = {
+  ready: ['Agent ready', 'Waiting for your next message'],
+  busy: ['Agent working', 'Running the current turn'],
+  offline: ['Agent offline', 'Starts when you send a message'],
+} as const;
+
+function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, theme, tasks, onTasks, agentState, onToggle, onMobileClose, onNew, onSelect, onWorkspace, onArtifacts, onSettings, onDelete}: {
   open: boolean;
   mobileOpen: boolean;
   sessions: SessionSummary[];
   selectedSessionId: string;
   activeView: WorkspaceView;
+  theme: Theme;
+  tasks: Task[];
+  onTasks: () => void;
+  agentState: keyof typeof AGENT_STATE_LABELS;
   onToggle: () => void;
   onMobileClose: () => void;
   onNew: () => void;
@@ -526,23 +734,28 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
 }) {
   return (
     <>
-      {mobileOpen && <button className="sidebar-scrim" onClick={onMobileClose} aria-label="Close navigation" />}
+      {mobileOpen && <button className="sidebar-scrim" onClick={onMobileClose} aria-label={t('Close navigation')} />}
       <aside className={`sidebar ${open ? 'is-open' : 'is-collapsed'} ${mobileOpen ? 'is-mobile-open' : ''}`}>
         <div className="sidebar-brand">
-          <strong>ViMax</strong>
-          <button className="icon-button sidebar-collapse desktop-only" onClick={onToggle} aria-label="Collapse navigation">
+          <img className="brand-mark" src={theme === 'dark' ? '/aimax-light.svg' : '/aimax-dark.svg'} alt="" />
+          <strong>AiMax</strong>
+          <button className="icon-button sidebar-collapse desktop-only" onClick={onToggle} aria-label={t('Collapse navigation')}>
             <PanelLeftClose size={17} />
           </button>
-          <button className="icon-button mobile-only" onClick={onMobileClose} aria-label="Close navigation"><X size={18} /></button>
+          <button className="icon-button sidebar-collapse mobile-only" onClick={onMobileClose} aria-label={t('Close navigation')}><X size={18} /></button>
         </div>
-        <nav className="primary-nav" aria-label="Primary navigation">
-          <button onClick={onNew}><FolderPlus size={17} /><span>New project</span></button>
-          <button className={activeView === 'workspace' ? 'is-active' : ''} onClick={onWorkspace}><Folder size={17} /><span>Workspace</span></button>
-          <button className={activeView === 'artifacts' ? 'is-active' : ''} onClick={onArtifacts}><Files size={17} /><span>Artifacts</span></button>
-          <button className={activeView === 'settings' ? 'is-active' : ''} onClick={onSettings}><Settings size={17} /><span>Settings</span></button>
+        <button className="new-project-button" onClick={onNew}><Plus size={16} /><span>{t('New project')}</span></button>
+        <nav className="primary-nav" aria-label={t('Primary navigation')}>
+          <button className={activeView === 'workspace' ? 'is-active' : ''} onClick={onWorkspace}><Folder size={17} /><span>{t('Workspace')}</span></button>
+          <button className={activeView === 'tasks' ? 'is-active' : ''} onClick={onTasks}>
+            <ListTodo size={17} /><span>{t('Tasks')}</span>
+            {tasks.length > 0 && <em className="nav-count">{tasks.length}</em>}
+          </button>
+          <button className={activeView === 'artifacts' ? 'is-active' : ''} onClick={onArtifacts}><Files size={17} /><span>{t('Artifacts')}</span></button>
+          <button className={activeView === 'settings' ? 'is-active' : ''} onClick={onSettings}><Settings size={17} /><span>{t('Settings')}</span></button>
         </nav>
         <div className="session-section">
-          <div className="section-label"><span>Projects</span><span>{sessions.length}</span></div>
+          <div className="section-label"><span>{t('Projects')}</span><span>{sessions.length}</span></div>
           <div className="session-list">
             {sessions.map((session) => (
               <div
@@ -550,33 +763,79 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, onT
                 className={`session-item ${session.sessionId === selectedSessionId ? 'is-selected' : ''}`}
               >
                 <button className="session-open" onClick={() => onSelect(session.sessionId)}>
+                  <i className={`stage-dot tone-${stageTone(shownStage(session, tasks))}`} aria-hidden="true" />
                   <span className="session-copy">
                     <strong>{sessionTitle(session)}</strong>
-                    <small>{relativeTime(session.updatedAt)} · {stageLabel(session.stage)}</small>
+                    <small>{relativeTime(session.updatedAt)} · {stageLabel(shownStage(session, tasks))}</small>
                   </span>
                 </button>
-                <button className="session-delete" onClick={() => onDelete(session)} aria-label={`Delete ${sessionTitle(session)}`} title="Delete project">
+                <button className="session-delete" onClick={() => onDelete(session)} aria-label={t('Delete {name}', {name: sessionTitle(session)})} title={t('Delete project')}>
                   <Trash2 size={14} />
                 </button>
               </div>
             ))}
-            {sessions.length === 0 && <span className="empty-list">No projects yet</span>}
+            {sessions.length === 0 && <span className="empty-list">{t('No projects yet')}</span>}
           </div>
         </div>
-        <div className="sidebar-footer">
-          <span className="avatar">V</span>
-          <div><strong>Local workspace</strong><small>Local · ViMax</small></div>
+        <div className={`sidebar-footer agent-${agentState}`} role="status">
+          <i className="agent-light" aria-hidden="true" />
+          <div><strong>{t(AGENT_STATE_LABELS[agentState][0])}</strong><small>{t(AGENT_STATE_LABELS[agentState][1])}</small></div>
         </div>
       </aside>
     </>
   );
 }
 
-function EmptyState({theme}: {theme: Theme}) {
+const STARTERS = [
+  {
+    key: 'idea2video',
+    icon: Lightbulb,
+    title: 'Idea to video',
+    detail: 'Start from one line. AiMax writes the story, script and storyboard.',
+    prompt: 'Use the idea2video workflow. My idea: ',
+  },
+  {
+    key: 'script2video',
+    icon: ScrollText,
+    title: 'Script to video',
+    detail: 'Bring a finished script and go straight to characters and shots.',
+    prompt: 'Use the script2video workflow. Here is my script:\n',
+  },
+  {
+    key: 'novel2video',
+    icon: BookOpen,
+    title: 'Novel to video',
+    detail: 'Upload a long text. AiMax extracts events and scenes to adapt.',
+    prompt: 'Use the novel2video workflow with the novel I uploaded.',
+  },
+] as const;
+
+function EmptyState({theme, started, onPick}: {theme: Theme; started: boolean; onPick: (prompt: string) => void}) {
+  if (started) {
+    // The project already has work on disk; offering the three starting points again would mislead.
+    return (
+      <section className="empty-state">
+        <img className="empty-state-logo" src={theme === 'dark' ? '/aimax-light.svg' : '/aimax-dark.svg'} alt="AiMax" />
+        <h1>{t('Pick up where you left off')}</h1>
+        <p>{t('This project already has work in it. The steps above show how far it got; use the button at their end to continue, or open Artifacts to review it.')}</p>
+      </section>
+    );
+  }
   return (
     <section className="empty-state">
-      <img className="empty-state-logo" src={theme === 'dark' ? '/vimax-light.svg' : '/vimax-dark.svg'} alt="ViMax" />
-      <h1>What should we create?</h1>
+      <img className="empty-state-logo" src={theme === 'dark' ? '/aimax-light.svg' : '/aimax-dark.svg'} alt="AiMax" />
+      <h1>{t('What should we create?')}</h1>
+      <p>{t('Pick a starting point, or describe your video below.')}</p>
+      <div className="starter-grid">
+        {STARTERS.map((starter) => (
+          <button key={starter.key} className="starter-card" onClick={() => onPick(t(starter.prompt))}>
+            <span className="starter-icon"><starter.icon size={17} /></span>
+            <strong>{t(starter.title)}</strong>
+            <small>{t(starter.detail)}</small>
+            <code>{starter.key}</code>
+          </button>
+        ))}
+      </div>
     </section>
   );
 }
@@ -588,9 +847,9 @@ function ThemeToggle({theme, onToggle}: {theme: Theme; onToggle: () => void}) {
       type="button"
       className="icon-button theme-toggle"
       onClick={onToggle}
-      aria-label={dark ? 'Use light mode' : 'Use dark mode'}
+      aria-label={dark ? t('Use light mode') : t('Use dark mode')}
       aria-pressed={dark}
-      title={dark ? 'Light mode' : 'Dark mode'}
+      title={dark ? t('Light mode') : t('Dark mode')}
     >
       {dark ? <Sun size={18} /> : <Moon size={18} />}
     </button>
@@ -612,13 +871,13 @@ function MessageRow({message}: {message: Message}) {
 
 function ActivityRow({message}: {message: Message}) {
   const stage = message.stage ? humanize(message.stage) : '';
-  const detail = stage.toLowerCase() === message.text.toLowerCase() ? message.text : [stage, message.text].filter(Boolean).join(' · ');
+  const detail = tl(stage.toLowerCase() === message.text.toLowerCase() ? message.text : [stage, message.text].filter(Boolean).join(' · '));
   const toolKind = activityToolKind(message.tool);
   return (
     <div className={`activity-row status-${message.status || 'done'}`}>
       <span className={`activity-indicator tool-${toolKind}`}><ActivityToolIcon tool={message.tool} /></span>
       <div>
-        <strong>{humanize(message.tool || 'Workflow')}</strong>
+        <strong>{tl(humanize(message.tool || 'Workflow'))}</strong>
         <span>{detail}</span>
       </div>
     </div>
@@ -654,25 +913,73 @@ function activityToolKind(tool?: string) {
   return 'file';
 }
 
+function QueuedRow({ahead}: {ahead: number}) {
+  return (
+    <div className="thinking-row">
+      <span className="thinking-mark"><i /><i /><i /></span>
+      <span>{ahead > 0 ? t('Queued · {n} ahead in line', {n: ahead}) : t('Queued · starts when a running task finishes')}</span>
+    </div>
+  );
+}
+
+function TasksView({tasks, sessions, maxRunning, onOpen, onStop}: {
+  tasks: Task[];
+  sessions: SessionSummary[];
+  maxRunning: number;
+  onOpen: (sessionId: string) => void;
+  onStop: (sessionId: string) => void;
+}) {
+  const running = tasks.filter((task) => task.state === 'running');
+  const queued = tasks.filter((task) => task.state === 'queued');
+  const row = (task: Task, position?: number) => {
+    const session = sessions.find((item) => item.sessionId === task.sessionId);
+    const detail = task.state === 'queued'
+      ? t('Waiting · position {n}', {n: (position ?? 0) + 1})
+      : tl([task.tool ? humanize(task.tool) : '', task.progress].filter(Boolean).join(' · ')) || t('AiMax is thinking');
+    return (
+      <li key={task.sessionId} className={`task-row is-${task.state}`}>
+        <i className={`stage-dot tone-${task.state === 'running' ? 'active' : 'idle'}`} aria-hidden="true" />
+        <div className="task-copy">
+          <strong>{sessionTitle(session)}</strong>
+          <span className="task-detail">{detail}</span>
+          <small title={task.text}>{task.text}</small>
+        </div>
+        <span className="task-since">{relativeTime(task.since)}</span>
+        <button onClick={() => onOpen(task.sessionId)}>{t('Open')}</button>
+        <button className="danger" onClick={() => onStop(task.sessionId)}>{task.state === 'queued' ? t('Cancel') : t('Stop')}</button>
+      </li>
+    );
+  };
+  return (
+    <section className="tasks-view">
+      <p className="tasks-note">{t('Projects keep working in the background. Up to {n} tasks run at once; the rest wait in line.', {n: maxRunning})}</p>
+      <h2>{t('Running')}<span>{running.length}</span></h2>
+      {running.length ? <ul className="task-list">{running.map((task) => row(task))}</ul> : <p className="tasks-empty">{t('Nothing is running.')}</p>}
+      <h2>{t('Queued')}<span>{queued.length}</span></h2>
+      {queued.length ? <ul className="task-list">{queued.map((task, index) => row(task, index))}</ul> : <p className="tasks-empty">{t('Nothing is waiting.')}</p>}
+    </section>
+  );
+}
+
 function ThinkingRow({messages}: {messages: Message[]}) {
   const running = [...messages].reverse().find((message) => message.role === 'activity' && message.status === 'running');
   return (
     <div className="thinking-row">
       <span className="thinking-mark"><i /><i /><i /></span>
-      <span>{running ? `${humanize(running.tool || 'ViMax')} · ${running.text}` : 'ViMax is thinking'}</span>
+      <span>{running ? tl(`${humanize(running.tool || 'AiMax')} · ${running.text}`) : t('AiMax is thinking')}</span>
     </div>
   );
 }
 
 function SlashCommandMenu({matches, contextPercent, onSelect}: {matches: SlashCommandMatch[]; contextPercent: number; onSelect: (command: string) => void}) {
   return (
-    <div className="slash-command-menu" role="listbox" aria-label="Slash commands">
+    <div className="slash-command-menu" role="listbox" aria-label={t('Slash commands')}>
       {matches.length > 0 ? matches.map((command) => (
         <button key={command.name} role="option" aria-selected="false" onMouseDown={(event) => event.preventDefault()} onClick={() => onSelect(command.name)}>
           <code><span><b>{command.matchedPrefix}</b><span>{command.unmatchedSuffix}</span></span>{command.name === '/compact' && <em>{contextPercent}%</em>}</code>
-          <small>{command.description}</small>
+          <small>{t(command.description)}</small>
         </button>
-      )) : <span className="slash-command-empty">No matching commands</span>}
+      )) : <span className="slash-command-empty">{t('No matching commands')}</span>}
     </div>
   );
 }
@@ -724,16 +1031,16 @@ function SettingsView() {
     }
   }
 
-  if (loading) return <div className="settings-loading">Loading configuration…</div>;
-  if (!config) return <div className="settings-loading is-error">{status || 'Configuration unavailable'}</div>;
+  if (loading) return <div className="settings-loading">{t('Loading configuration…')}</div>;
+  if (!config) return <div className="settings-loading is-error">{status || t('Configuration unavailable')}</div>;
   return (
     <section className="settings-view">
       <header>
-        <div><span>Local configuration</span><h1>Settings</h1></div>
+        <div><span>{t('Local configuration')}</span><h1>{t('Settings')}</h1></div>
         <div className="settings-save-group">
-          {status && <span className={status === 'Saved' ? 'is-saved' : 'is-error'}>{status}</span>}
+          {status && <span className={status === 'Saved' ? 'is-saved' : 'is-error'}>{t(status)}</span>}
           <button className="settings-save" onClick={() => void save()} disabled={saving}>
-            <Save size={15} />{saving ? 'Saving…' : 'Save'}
+            <Save size={15} />{saving ? t('Saving…') : t('Save')}
           </button>
         </div>
       </header>
@@ -758,16 +1065,16 @@ function ConfigSectionEditor({definition, value, onChange}: {
 }) {
   return (
     <section className="config-section">
-      <header><h2>{definition.title}</h2><p>{definition.description}</p></header>
+      <header><h2>{t(definition.title)}</h2><p>{t(definition.description)}</p></header>
       <div className="config-fields">
         {value.model_provider !== undefined && (
-          <label><span>Model provider</span><input value={value.model_provider} onChange={(event) => onChange('model_provider', event.target.value)} /></label>
+          <label><span>{t('Model provider')}</span><input value={value.model_provider} onChange={(event) => onChange('model_provider', event.target.value)} /></label>
         )}
-        <label><span>Model</span><input value={value.model} onChange={(event) => onChange('model', event.target.value)} /></label>
-        <label className="config-field-wide"><span>Base URL</span><input value={value.base_url} onChange={(event) => onChange('base_url', event.target.value)} inputMode="url" /></label>
+        <label><span>{t('Model')}</span><input value={value.model} onChange={(event) => onChange('model', event.target.value)} /></label>
+        <label className="config-field-wide"><span>{t('Base URL')}</span><input value={value.base_url} onChange={(event) => onChange('base_url', event.target.value)} inputMode="url" /></label>
         <label className="config-field-wide">
-          <span>API key <i className={value.has_api_key ? 'is-configured' : ''}>{value.has_api_key ? 'Configured' : 'Not configured'}</i></span>
-          <input type="password" value={value.api_key} onChange={(event) => onChange('api_key', event.target.value)} placeholder={value.has_api_key ? 'Leave blank to keep current key' : 'Enter API key'} autoComplete="off" />
+          <span>{t('API key')} <i className={value.has_api_key ? 'is-configured' : ''}>{value.has_api_key ? t('Configured') : t('Not configured')}</i></span>
+          <input type="password" value={value.api_key} onChange={(event) => onChange('api_key', event.target.value)} placeholder={value.has_api_key ? t('Leave blank to keep current key') : t('Enter API key')} autoComplete="off" />
         </label>
       </div>
     </section>
@@ -795,23 +1102,25 @@ function DeleteProjectDialog({session, deleting, onCancel, onConfirm}: {
       <section className="delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-project-title">
         <span className="dialog-icon"><Trash2 size={18} /></span>
         <div className="dialog-copy">
-          <h2 id="delete-project-title">Delete project?</h2>
-          <p><strong>{sessionTitle(session)}</strong> and its generated files will be permanently removed.</p>
+          <h2 id="delete-project-title">{t('Delete project?')}</h2>
+          <p><strong>{sessionTitle(session)}</strong>{t(' and its generated files will be permanently removed.')}</p>
         </div>
         <div className="dialog-actions">
-          <button onClick={onCancel} disabled={deleting} autoFocus>Cancel</button>
-          <button className="danger" onClick={onConfirm} disabled={deleting}>{deleting ? 'Deleting…' : 'Delete'}</button>
+          <button onClick={onCancel} disabled={deleting} autoFocus>{t('Cancel')}</button>
+          <button className="danger" onClick={onConfirm} disabled={deleting}>{deleting ? t('Deleting…') : t('Delete')}</button>
         </div>
       </section>
     </div>
   );
 }
 
-function NewProjectDialog({open, name, error, creating, onNameChange, onCancel, onConfirm}: {
+function NewProjectDialog({open, name, error, creating, settings, onSettingsChange, onNameChange, onCancel, onConfirm}: {
   open: boolean;
   name: string;
   error: string;
   creating: boolean;
+  settings: GenerationSettings;
+  onSettingsChange: (next: GenerationSettings) => void;
   onNameChange: (value: string) => void;
   onCancel: () => void;
   onConfirm: () => void;
@@ -828,30 +1137,38 @@ function NewProjectDialog({open, name, error, creating, onNameChange, onCancel, 
   if (!open) return null;
   return (
     <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onCancel()}>
-      <form className="project-dialog" role="dialog" aria-modal="true" aria-labelledby="new-project-title" onSubmit={(event) => {
+      <form className="project-dialog is-wide" role="dialog" aria-modal="true" aria-labelledby="new-project-title" onSubmit={(event) => {
         event.preventDefault();
         onConfirm();
       }}>
         <span className="dialog-icon is-create"><FolderPlus size={18} /></span>
         <div className="dialog-copy">
-          <h2 id="new-project-title">Create a new project</h2>
-          <p>Name the workspace before creating it.</p>
+          <h2 id="new-project-title">{t('Create a new project')}</h2>
+          <p>{t('Name the project and choose how it starts. You then work it out with the agent.')}</p>
         </div>
         <label className="project-name-field">
-          <span>Project name</span>
+          <span>{t('Project name')}</span>
           <input
             value={name}
             onChange={(event) => onNameChange(event.target.value)}
-            placeholder="Untitled video"
+            placeholder={t('Untitled video')}
             maxLength={64}
             autoFocus
             disabled={creating}
           />
           {error && <small role="alert">{error}</small>}
         </label>
+        <div className="dialog-section">
+          <span className="dialog-section-label">{t('Mode')}</span>
+          <ModePicker value={settings.mode} disabled={creating} onChange={(mode) => onSettingsChange({...settings, mode})} />
+        </div>
+        <details className="dialog-section dialog-advanced">
+          <summary>{t('Advanced settings')}</summary>
+          <GenerationOptions value={settings} disabled={creating} onChange={onSettingsChange} />
+        </details>
         <div className="dialog-actions">
-          <button type="button" onClick={onCancel} disabled={creating}>Cancel</button>
-          <button type="submit" className="primary" disabled={creating || !name.trim()}>{creating ? 'Creating…' : 'Create'}</button>
+          <button type="button" onClick={onCancel} disabled={creating}>{t('Cancel')}</button>
+          <button type="submit" className="primary" disabled={creating || !name.trim() || !settings.mode}>{creating ? t('Creating…') : t('Create')}</button>
         </div>
       </form>
     </div>
@@ -859,15 +1176,30 @@ function NewProjectDialog({open, name, error, creating, onNameChange, onCancel, 
 }
 
 function sessionTitle(session?: SessionSummary) {
-  if (!session) return 'New video';
+  if (!session) return t('New video');
   if (session.projectName) return session.projectName;
   const source = session.idea || session.summary;
   if (source) return source.length > 38 ? `${source.slice(0, 38).trim()}…` : source;
-  return session.sessionId.replace(/^\d{8}-\d{6}-?/, '') || 'Untitled video';
+  return session.sessionId.replace(/^\d{8}-\d{6}-?/, '') || t('Untitled video');
+}
+
+function isWorkingStage(stage: string) {
+  return stage === 'rendering' || stage.endsWith('_planning');
+}
+
+/** The stage to show: a project with a task says so, and work that is no longer running reads as interrupted. */
+function shownStage(session: SessionSummary, tasks: Task[]) {
+  const task = tasks.find((item) => item.sessionId === session.sessionId);
+  if (task?.state === 'queued') return 'queued';
+  if (task) return isWorkingStage(session.stage) ? session.stage : 'working';
+  return isWorkingStage(session.stage) ? 'interrupted' : session.stage;
 }
 
 function stageLabel(stage: string) {
   const labels: Record<string, string> = {
+    interrupted: 'Interrupted',
+    queued: 'Queued',
+    working: 'Working',
     created: 'Created',
     narrative_planning: 'Planning',
     narrative_planned: 'Plan ready',
@@ -877,17 +1209,25 @@ function stageLabel(stage: string) {
     rendered: 'Rendered',
     error: 'Needs attention',
   };
-  return labels[stage] || humanize(stage || 'Created');
+  return tl(labels[stage] || humanize(stage || 'Created'));
+}
+
+function stageTone(stage: string) {
+  if (stage === 'error') return 'error';
+  if (stage === 'rendered') return 'done';
+  if (stage === 'rendering' || stage === 'working' || stage.endsWith('_planning')) return 'active';
+  if (stage.endsWith('_planned')) return 'ready';
+  return 'idle';
 }
 
 function relativeTime(value: string) {
   const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) return 'Recently';
+  if (!Number.isFinite(timestamp)) return t('Recently');
   const delta = Math.max(0, Date.now() - timestamp);
   const minutes = Math.floor(delta / 60_000);
-  if (minutes < 1) return 'Now';
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1) return t('Now');
+  if (minutes < 60) return t('{n}m', {n: minutes});
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  return `${Math.floor(hours / 24)}d`;
+  if (hours < 24) return t('{n}h', {n: hours});
+  return t('{n}d', {n: Math.floor(hours / 24)});
 }

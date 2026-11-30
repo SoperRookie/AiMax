@@ -10,10 +10,25 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - non-POSIX platforms
-    fcntl = None
+from . import file_lock
+
+
+# When several agent processes share a workspace (the Web UI runs one per project in
+# the background), each must keep working on its own session whatever the others do.
+# A pinned process keeps its "active" session here instead of reading the shared file.
+_pinned_session_id: str | None = None
+
+
+def pin_process_session(session_id: str | None) -> None:
+    """Make this process treat *session_id* as the active session; None removes the pin."""
+    global _pinned_session_id
+    _pinned_session_id = session_id
+
+
+def _follow_pin(session_id: str) -> None:
+    global _pinned_session_id
+    if _pinned_session_id is not None:
+        _pinned_session_id = session_id
 
 
 STALE_KEYS = ["story", "characters", "script", "storyboard", "shot_descriptions", "camera_tree", "frames", "clips", "final_video"]
@@ -38,12 +53,12 @@ def _synchronized(method):
 class SessionIndex:
     def __init__(self, workspace_root: str | Path) -> None:
         self.workspace_root = Path(workspace_root).resolve()
-        self.vimax_dir = self.workspace_root / ".vimax"
-        self.sessions_path = self.vimax_dir / "sessions.json"
-        self.memory_path = self.vimax_dir / "memory.md"
-        self.logs_dir = self.vimax_dir / "logs"
+        self.aimax_dir = self.workspace_root / ".aimax"
+        self.sessions_path = self.aimax_dir / "sessions.json"
+        self.memory_path = self.aimax_dir / "memory.md"
+        self.logs_dir = self.aimax_dir / "logs"
         self.working_root = self.workspace_root / ".working_dir"
-        self.vimax_dir.mkdir(parents=True, exist_ok=True)
+        self.aimax_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.working_root.mkdir(parents=True, exist_ok=True)
         if not self.memory_path.exists():
@@ -53,16 +68,13 @@ class SessionIndex:
 
     @contextmanager
     def _locked(self):
-        if fcntl is None:
-            yield
-            return
-        lock_path = self.vimax_dir / "sessions.lock"
+        lock_path = self.aimax_dir / "sessions.lock"
         with open(lock_path, "a+", encoding="utf-8") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            file_lock.lock(handle)
             try:
                 yield
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                file_lock.unlock(handle)
 
     def load(self) -> dict[str, Any]:
         try:
@@ -88,7 +100,7 @@ class SessionIndex:
 
     def active(self) -> dict[str, Any] | None:
         data = self.load()
-        session_id = str(data.get("active_session_id", ""))
+        session_id = _pinned_session_id or str(data.get("active_session_id", ""))
         if not session_id:
             return None
         record = data.get("sessions", {}).get(session_id)
@@ -111,7 +123,7 @@ class SessionIndex:
         data = self.load()
         sessions = data.setdefault("sessions", {})
         clean_project_name = str(project_name or "").strip()[:64]
-        final_id = self._normalize_session_id(session_id) if session_id else self._new_session_id(clean_project_name or idea or user_requirement or "vimax", sessions)
+        final_id = self._normalize_session_id(session_id) if session_id else self._new_session_id(clean_project_name or idea or user_requirement or "aimax", sessions)
         if final_id in sessions:
             final_id = self._dedupe_session_id(final_id, sessions)
         now = datetime.now().isoformat(timespec="seconds")
@@ -140,6 +152,7 @@ class SessionIndex:
         sessions[final_id] = record
         data["active_session_id"] = final_id
         self.save(data)
+        _follow_pin(final_id)
         return record
 
     def get_or_create_active(self, idea: str = "", user_requirement: str = "", style: str = "") -> dict[str, Any]:
@@ -156,6 +169,7 @@ class SessionIndex:
             raise KeyError(f"Unknown session_id: {session_id}")
         data["active_session_id"] = normalized
         self.save(data)
+        _follow_pin(normalized)
         return dict(data["sessions"][normalized])
 
     @_synchronized
@@ -319,7 +333,7 @@ class SessionIndex:
 
     def _new_session_id(self, source: str, sessions: dict[str, Any]) -> str:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        slug = (re.sub(r"[^a-zA-Z0-9]+", "-", source.lower()).strip("-")[:32].strip("-") or "vimax")
+        slug = (re.sub(r"[^a-zA-Z0-9]+", "-", source.lower()).strip("-")[:32].strip("-") or "aimax")
         return self._dedupe_session_id(f"{stamp}-{slug}", sessions)
 
     def _dedupe_session_id(self, base: str, sessions: dict[str, Any]) -> str:

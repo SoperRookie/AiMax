@@ -1,10 +1,10 @@
 {
-  "name": "vimax-local",
-  "interface": { "displayName": "ViMax Plugins" },
+  "name": "aimax-local",
+  "interface": { "displayName": "AiMax Plugins" },
   "plugins": [
     {
-      "name": "vimax",
-      "source": { "source": "local", "path": "./integrations/vimax" },
+      "name": "aimax",
+      "source": { "source": "local", "path": "./integrations/aimax" },
       "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
       "category": "Productivity"
     }

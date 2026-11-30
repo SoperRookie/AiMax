@@ -21,13 +21,18 @@ from agents.scene_extractor import SceneExtractor
 from pipelines.novel2movie_pipeline import Novel2MoviePipeline
 from pipelines.idea2video_pipeline import Idea2VideoPipeline
 from pipelines.script2video_pipeline import Script2VideoPipeline
+from tools.image_enhancer import EnhancedImageGenerator
+from tools.image_generator_comfyui import ImageGeneratorComfyUI
 from tools.image_generator_nanobanana_yunwu_api import ImageGeneratorNanobananaYunwuAPI
 from tools.image_generator_openrouter_api import ImageGeneratorOpenRouterAPI
 from tools.reranker_bge_silicon_api import RerankerBgeSiliconapi
+from tools.video_generator_comfyui import VideoGeneratorComfyUI
 from tools.video_generator_openrouter_api import VideoGeneratorOpenRouterAPI
 from tools.video_generator_veo_yunwu_api import VideoGeneratorVeoYunwuAPI
 
-from .config import api_provider_from_base_url, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, llm_api_key, llm_base_url, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
+from .cli_chat_model import CliChatModel
+from .generation_settings import load_generation_settings, video_params, with_length_requirement
+from .config import api_provider_from_base_url, comfyui_options, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, image_provider, llm_api_key, llm_base_url, llm_cli_command, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
 from .models import ToolResult
 from .config import image_num_candidates
 from utils.image_selection import DEFAULT_IMAGE_CANDIDATES
@@ -42,19 +47,19 @@ class _UnavailableGenerator:
         raise RuntimeError("Video generator is not available in narrative planning mode")
 
 
-def build_vimax_adapter_specs(workspace_root: str | Path, session_index: Any) -> list[ToolSpec]:
-    adapter = ViMaxAdapters(Path(workspace_root), session_index)
+def build_aimax_adapter_specs(workspace_root: str | Path, session_index: Any) -> list[ToolSpec]:
+    adapter = AiMaxAdapters(Path(workspace_root), session_index)
     return [
         ToolSpec(
-            name="vimax_narrative_planning",
+            name="aimax_narrative_planning",
             description=(
-                "Create or revise ViMax structured text artifacts for the active session. "
+                "Create or revise AiMax structured text artifacts for the active session. "
                 "Idea mode writes story, characters, script, and scene-level storyboard/shot_decomposition/camera_tree under idea2video/scene_<idx>/. "
                 "Script mode writes characters, storyboard, shot_decomposition, and camera_tree under script2video/. "
-                "Pass the active session_id from prompt context when the user is working in the selected project. An empty active session is initialized in place; a different source on a non-empty session creates a new session instead of overwriting existing artifacts. If idea/script/revision_target are omitted and the active session has an idea, continue that session and fill missing structured text artifacts. "
+                "Pass the active session_id from prompt context when the user is working in the selected project. An empty active session is initialized in place; a different source on a non-empty session creates a new session instead of overwriting existing artifacts. To continue a project, omit idea, script and revision_target: the tool reuses the session's saved idea or script and fills in the missing artifacts. Never pass a file path as idea or script. "
                 "It does not generate keyframes, video clips, or final video. Call this before revising storyboard/shots when those artifacts do not exist."
             ),
-            handler=adapter.vimax_narrative_planning,
+            handler=adapter.aimax_narrative_planning,
             schema={
                 "session_id": ToolArgumentSchema(str, required=False, default=""),
                 "idea": ToolArgumentSchema(str, required=False, default=""),
@@ -66,14 +71,14 @@ def build_vimax_adapter_specs(workspace_root: str | Path, session_index: Any) ->
             },
         ),
         ToolSpec(
-            name="vimax_novel_planning",
+            name="aimax_novel_planning",
             description=(
-                "Create ViMax structured text artifacts from a novel or novel excerpt. "
+                "Create AiMax structured text artifacts from a novel or novel excerpt. "
                 "This writes novel2video/novel, events, relevant_chunks, scenes, and global_information text artifacts. "
                 "Use this when the user provides long prose, a novel excerpt, or asks for novel-to-video planning. Pass the active session_id when the user is working in a selected empty project. "
                 "It does not generate character portraits, scene videos, or final video."
             ),
-            handler=adapter.vimax_novel_planning,
+            handler=adapter.aimax_novel_planning,
             schema={
                 "session_id": ToolArgumentSchema(str, required=False, default=""),
                 "novel_text": ToolArgumentSchema(str, required=True),
@@ -82,12 +87,12 @@ def build_vimax_adapter_specs(workspace_root: str | Path, session_index: Any) ->
             },
         ),
         ToolSpec(
-            name="vimax_render_video",
+            name="aimax_render_video",
             description=(
-                "Render keyframes, video clips, and final video for the active ViMax session. "
+                "Render keyframes, video clips, and final video for the active AiMax session. "
                 "This checks that structured text artifacts exist before rendering and reports missing dependencies instead of pretending render started."
             ),
-            handler=adapter.vimax_render_video,
+            handler=adapter.aimax_render_video,
             schema={
                 "session_id": ToolArgumentSchema(str, required=False, default=""),
                 "mode": ToolArgumentSchema(str, required=False, default="foreground"),
@@ -97,39 +102,51 @@ def build_vimax_adapter_specs(workspace_root: str | Path, session_index: Any) ->
     ]
 
 
-class ViMaxAdapters:
+class AiMaxAdapters:
     def __init__(self, workspace_root: Path, session_index: Any) -> None:
         self.workspace_root = workspace_root.resolve()
         self.session_index = session_index
 
-    async def vimax_narrative_planning(self, args: dict[str, Any], runtime: ToolRuntimeContext | None = None) -> ToolResult:
+    async def aimax_narrative_planning(self, args: dict[str, Any], runtime: ToolRuntimeContext | None = None) -> ToolResult:
         idea = str(args.get("idea", "") or "").strip()
         script = str(args.get("script", "") or "").strip()
         user_requirement = str(args.get("user_requirement", "") or "").strip()
         requested_style = str(args.get("style", "") or "").strip()
         style = requested_style
-        session = self._resolve_session(str(args.get("session_id", "") or ""), idea=idea, script=script, user_requirement=user_requirement, style=requested_style)
+        requested_session_id = str(args.get("session_id", "") or "")
+        if self._names_saved_source(requested_session_id, idea) or self._names_saved_source(requested_session_id, script):
+            # The model pointed at the project's saved source instead of quoting it: it means "carry on".
+            idea = script = ""
+        session = self._resolve_session(requested_session_id, idea=idea, script=script, user_requirement=user_requirement, style=requested_style)
         session_id = session["session_id"]
         working_dir = self.session_index.working_dir(session_id)
         idea_dir = working_dir / "idea2video"
         script_dir = working_dir / "script2video"
         idea_dir.mkdir(parents=True, exist_ok=True)
         script_dir.mkdir(parents=True, exist_ok=True)
+        settings = load_generation_settings(working_dir)
 
         if not idea and not script:
             revision_target = str(args.get("revision_target") or "").strip()
             if revision_target:
                 return await self._revise_narrative_artifact(session_id, working_dir, revision_target, str(args.get("revision_instruction") or "").strip(), runtime)
             session_idea = str(session.get("idea") or "").strip()
-            if session_idea:
+            saved_script = script_dir / "script.txt"
+            if saved_script.is_file() and saved_script.read_text(encoding="utf-8").strip():
+                # A script project keeps its source here; resuming it must stay in script mode.
+                script = saved_script.read_text(encoding="utf-8").strip()
+                user_requirement = user_requirement or str(session.get("user_requirement") or "").strip()
+                style = requested_style or str(session.get("style") or "").strip() or "Cinematic, coherent, 16:9"
+            elif session_idea:
                 idea = session_idea
                 user_requirement = user_requirement or str(session.get("user_requirement") or "").strip()
                 style = requested_style or str(session.get("style") or "").strip() or "Cinematic, coherent, 16:9"
             else:
-                return ToolResult("vimax_narrative_planning", False, "Provide `idea`, `script`, a revision target, or an active session with an existing idea for narrative planning.", {"error_type": "missing_input", "session_id": session_id})
+                return ToolResult("aimax_narrative_planning", False, "Provide `idea`, `script`, a revision target, or an active session with an existing idea for narrative planning.", {"error_type": "missing_input", "session_id": session_id})
 
         style = style or str(session.get("style") or "").strip() or "Cinematic, coherent, 16:9"
-        self._update_session_metadata(session_id, idea="", user_requirement="", style=style)
+        user_requirement = with_length_requirement(user_requirement or str(session.get("user_requirement") or "").strip(), settings)
+        self._update_session_metadata(session_id, idea="", user_requirement=user_requirement, style=style)
 
         try:
             self.session_index.update_stage(session_id, "narrative_planning", "Generating structured text artifacts")
@@ -211,7 +228,7 @@ class ViMaxAdapters:
             }
             if runtime:
                 runtime.emit_progress("Narrative planning failed; partial artifacts were kept", stage="planning_failed", metadata=payload)
-            return ToolResult("vimax_narrative_planning", False, f"Narrative planning failed: {exc}", payload)
+            return ToolResult("aimax_narrative_planning", False, f"Narrative planning failed: {exc}", payload)
 
         checklist = self.session_index.artifact_checklist(session_id)
         generated = [path for path, present in checklist.items() if present and not generated_before.get(path)]
@@ -228,20 +245,20 @@ class ViMaxAdapters:
             "missing": [path for path, present in checklist.items() if not present],
             "ready_for_render": ready_for_render,
         }
-        return ToolResult("vimax_narrative_planning", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
+        return ToolResult("aimax_narrative_planning", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
 
     async def _revise_narrative_artifact(self, session_id: str, working_dir: Path, revision_target: str, revision_instruction: str, runtime: ToolRuntimeContext | None = None) -> ToolResult:
         if not revision_instruction:
             self.session_index.update_stage(session_id, "error", "Revision failed: missing revision_instruction")
-            return ToolResult("vimax_narrative_planning", False, "revision_instruction is required when revision_target is provided.", {"error_type": "missing_revision_instruction", "session_id": session_id, "revision_target": revision_target})
+            return ToolResult("aimax_narrative_planning", False, "revision_instruction is required when revision_target is provided.", {"error_type": "missing_revision_instruction", "session_id": session_id, "revision_target": revision_target})
         try:
             target_path = _resolve_artifact_path(working_dir, revision_target)
         except ValueError as exc:
             self.session_index.update_stage(session_id, "error", f"Revision failed: {exc}")
-            return ToolResult("vimax_narrative_planning", False, str(exc), {"error_type": "invalid_revision_target", "session_id": session_id, "revision_target": revision_target})
+            return ToolResult("aimax_narrative_planning", False, str(exc), {"error_type": "invalid_revision_target", "session_id": session_id, "revision_target": revision_target})
         if not target_path.exists():
             self.session_index.update_stage(session_id, "error", f"Revision failed: target does not exist: {revision_target}")
-            return ToolResult("vimax_narrative_planning", False, f"Revision target does not exist: {revision_target}", {"error_type": "dependency_missing", "session_id": session_id, "revision_target": revision_target})
+            return ToolResult("aimax_narrative_planning", False, f"Revision target does not exist: {revision_target}", {"error_type": "dependency_missing", "session_id": session_id, "revision_target": revision_target})
         try:
             self.session_index.update_stage(session_id, "narrative_planning", "Revising structured text artifact")
             if runtime:
@@ -254,7 +271,7 @@ class ViMaxAdapters:
                     revised_payload = json.loads(revised)
                 except json.JSONDecodeError as exc:
                     self.session_index.update_stage(session_id, "error", f"Revision failed: invalid JSON output: {exc}")
-                    return ToolResult("vimax_narrative_planning", False, f"Revision output was not valid JSON: {exc}", {"error_type": "invalid_revision_json", "session_id": session_id, "revision_target": revision_target})
+                    return ToolResult("aimax_narrative_planning", False, f"Revision output was not valid JSON: {exc}", {"error_type": "invalid_revision_json", "session_id": session_id, "revision_target": revision_target})
                 revised = json.dumps(revised_payload, ensure_ascii=False, indent=2)
             target_path.write_text(revised, encoding="utf-8")
         except Exception as exc:
@@ -279,14 +296,14 @@ class ViMaxAdapters:
             "ready_for_render": ready_for_render,
             "revision_target": target_path.relative_to(working_dir).as_posix(),
         }
-        return ToolResult("vimax_narrative_planning", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
+        return ToolResult("aimax_narrative_planning", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
 
-    async def vimax_novel_planning(self, args: dict[str, Any], runtime: ToolRuntimeContext | None = None) -> ToolResult:
+    async def aimax_novel_planning(self, args: dict[str, Any], runtime: ToolRuntimeContext | None = None) -> ToolResult:
         novel_text = str(args.get("novel_text", "") or "").strip()
         user_requirement = str(args.get("user_requirement", "") or "").strip()
         style = str(args.get("style", "") or "").strip() or "Cinematic, coherent, 16:9"
         if not novel_text:
-            return ToolResult("vimax_novel_planning", False, "novel_text is required for novel planning.", {"error_type": "missing_input"})
+            return ToolResult("aimax_novel_planning", False, "novel_text is required for novel planning.", {"error_type": "missing_input"})
 
         session_id_arg = str(args.get("session_id", "") or "").strip()
         session = self._resolve_session(session_id_arg, idea=novel_text, script="", user_requirement=user_requirement, style=style)
@@ -317,7 +334,7 @@ class ViMaxAdapters:
             )
         except Exception as exc:
             self.session_index.update_stage(session_id, "error", f"Novel planning failed: {exc}")
-            return ToolResult("vimax_novel_planning", False, str(exc), {"error_type": "exception", "session_id": session_id})
+            return ToolResult("aimax_novel_planning", False, str(exc), {"error_type": "exception", "session_id": session_id})
 
         checklist = self.session_index.artifact_checklist(session_id)
         generated = [path for path, present in checklist.items() if path.startswith("novel2video/") and present and not generated_before.get(path)]
@@ -335,13 +352,13 @@ class ViMaxAdapters:
             "missing": missing,
             "ready_for_scene_render": False,
         }
-        return ToolResult("vimax_novel_planning", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
+        return ToolResult("aimax_novel_planning", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
 
-    async def vimax_render_video(self, args: dict[str, Any], runtime: ToolRuntimeContext | None = None) -> ToolResult:
+    async def aimax_render_video(self, args: dict[str, Any], runtime: ToolRuntimeContext | None = None) -> ToolResult:
         session_id = str(args.get("session_id", "") or "").strip()
         session = self.session_index.get(session_id) if session_id else self.session_index.active()
         if session is None:
-            return ToolResult("vimax_render_video", False, "No active session to render.", {"error_type": "missing_session"})
+            return ToolResult("aimax_render_video", False, "No active session to render.", {"error_type": "missing_session"})
         session_id = session["session_id"]
         checklist = self.session_index.artifact_checklist(session_id)
         missing = _missing_render_dependencies(checklist)
@@ -349,14 +366,15 @@ class ViMaxAdapters:
         if missing:
             payload = {"error_type": "dependency_missing", "missing": missing, "session_id": session_id}
             _write_render_status(working_dir, status="dependency_missing", payload=payload)
-            return ToolResult("vimax_render_video", False, f"Dependency missing: {', '.join(missing)}", payload)
+            return ToolResult("aimax_render_video", False, f"Dependency missing: {', '.join(missing)}", payload)
 
         self.session_index.update_stage(session_id, "rendering", "Rendering video artifacts")
         _write_render_status(working_dir, status="rendering", payload={"session_id": session_id, "render_started": True, "render_completed": False})
         try:
             chat_model = _build_chat_model()
-            image_generator = _build_image_generator()
-            video_generator = _build_video_generator()
+            settings = load_generation_settings(working_dir)
+            image_generator = _build_image_generator(enhance=settings["enhance_images"])
+            video_generator = _build_video_generator(settings)
             num_image_candidates = image_num_candidates(self.workspace_root)
             if runtime:
                 runtime.emit_progress("Starting video render", stage="rendering", metadata={"session_id": session_id})
@@ -366,8 +384,9 @@ class ViMaxAdapters:
                     final_video = await idea_pipeline(idea=str(session.get("idea", "")), user_requirement=str(session.get("user_requirement", "")), style=str(session.get("style", "")), quiet=True, progress=_pipeline_progress(runtime, session_id))
                 self.session_index.update_stage(session_id, "rendered", "Final video rendered")
                 payload = {"session_id": session_id, "render_mode": "idea2video", "render_started": True, "render_completed": True, "final_video_path": str(Path(final_video).relative_to(self.workspace_root)), "missing": []}
+                payload.update(await _add_voice_track(settings, final_video, runtime, session_id))
                 _write_render_status(working_dir, status="rendered", payload=payload)
-                return ToolResult("vimax_render_video", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
+                return ToolResult("aimax_render_video", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
             if _script_mode_ready(checklist):
                 script_dir = working_dir / "script2video"
                 script_text = _load_script_text(working_dir)
@@ -377,8 +396,9 @@ class ViMaxAdapters:
                     final_video = await pipeline(script=script_text, user_requirement=str(session.get("user_requirement", "")), style=str(session.get("style", "")), characters=characters, quiet=True, progress=_pipeline_progress(runtime, session_id))
                 self.session_index.update_stage(session_id, "rendered", "Final video rendered")
                 payload = {"session_id": session_id, "render_mode": "script2video", "render_started": True, "render_completed": True, "final_video_path": str(Path(final_video).relative_to(self.workspace_root)), "missing": []}
+                payload.update(await _add_voice_track(settings, final_video, runtime, session_id))
                 _write_render_status(working_dir, status="rendered", payload=payload)
-                return ToolResult("vimax_render_video", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
+                return ToolResult("aimax_render_video", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
             if _novel_mode_ready(checklist):
                 novel_dir = working_dir / "novel2video"
                 pipeline = _build_novel_render_pipeline(novel_dir, chat_model, image_generator, video_generator, num_image_candidates=num_image_candidates)
@@ -399,7 +419,7 @@ class ViMaxAdapters:
                     "missing": [],
                 }
                 _write_render_status(working_dir, status="rendered", payload=payload)
-                return ToolResult("vimax_render_video", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
+                return ToolResult("aimax_render_video", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
         except Exception as exc:
             unwrapped = _unwrap_retry_error(exc)
             error_text = _sanitize_error_text(str(unwrapped))
@@ -418,10 +438,30 @@ class ViMaxAdapters:
             _write_render_status(working_dir, status="error", payload=payload)
             if runtime:
                 runtime.emit_progress("Render failed; partial artifacts were kept", stage="render_failed", metadata=payload)
-            return ToolResult("vimax_render_video", False, f"Render failed: {error_text}", payload)
+            return ToolResult("aimax_render_video", False, f"Render failed: {error_text}", payload)
         payload = {"error_type": "dependency_missing", "session_id": session_id}
         _write_render_status(working_dir, status="dependency_missing", payload=payload)
-        return ToolResult("vimax_render_video", False, "No render mode matched current session.", payload)
+        return ToolResult("aimax_render_video", False, "No render mode matched current session.", payload)
+
+    def _names_saved_source(self, session_id: str, value: str) -> bool:
+        """Whether *value* is a path to a file already saved in the session, rather than an idea or script."""
+        if not value or len(value) > 260 or "\n" in value:
+            return False
+        try:
+            session = self.session_index.get(session_id) if session_id else self.session_index.active()
+        except ValueError:
+            return False
+        if session is None:
+            return False
+        working_dir = self.session_index.working_dir(session["session_id"]).resolve()
+        try:
+            for base in (working_dir, self.workspace_root.resolve()):
+                candidate = (base / value).resolve()
+                if candidate.is_file() and candidate.is_relative_to(working_dir):
+                    return True
+        except (OSError, ValueError):
+            return False
+        return False
 
     def _resolve_session(self, session_id: str, *, idea: str, script: str, user_requirement: str, style: str) -> dict[str, Any]:
         requested_source = idea or script
@@ -490,7 +530,7 @@ def _suppress_pipeline_output():
 
 
 def _narrative_step_timeout_seconds() -> float:
-    raw = os.environ.get("VIMAX_NARRATIVE_STEP_TIMEOUT_SECONDS", "900")
+    raw = os.environ.get("AIMAX_NARRATIVE_STEP_TIMEOUT_SECONDS", "900")
     try:
         return max(0.0, float(raw))
     except ValueError:
@@ -530,7 +570,7 @@ def _is_new_source_for_session(session: dict[str, Any], requested_source: str) -
 
 
 def _llm_request_timeout_seconds() -> float:
-    raw = os.environ.get("VIMAX_LLM_REQUEST_TIMEOUT_SECONDS", "300")
+    raw = os.environ.get("AIMAX_LLM_REQUEST_TIMEOUT_SECONDS", "300")
     try:
         return max(1.0, float(raw))
     except ValueError:
@@ -538,7 +578,7 @@ def _llm_request_timeout_seconds() -> float:
 
 
 def _narrative_max_tokens() -> int:
-    raw = os.environ.get("VIMAX_NARRATIVE_MAX_TOKENS", "4096")
+    raw = os.environ.get("AIMAX_NARRATIVE_MAX_TOKENS", "4096")
     try:
         return max(256, int(raw))
     except ValueError:
@@ -560,9 +600,18 @@ def _pipeline_progress(runtime: ToolRuntimeContext | None, session_id: str, *, s
 
 
 def _build_chat_model() -> Any:
+    command = llm_cli_command()
+    if command:
+        # The CLI cannot see images, so image-bearing calls go to the API model when one is configured.
+        fallback = _build_api_chat_model() if llm_api_key() else None
+        return CliChatModel(command=command, timeout_seconds=_llm_request_timeout_seconds(), vision_fallback=fallback)
+    return _build_api_chat_model()
+
+
+def _build_api_chat_model() -> Any:
     api_key = llm_api_key()
     if not api_key:
-        raise RuntimeError("VIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for narrative planning")
+        raise RuntimeError("AIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for narrative planning")
     return init_chat_model(
         model=llm_model(),
         model_provider=llm_model_provider(),
@@ -574,10 +623,79 @@ def _build_chat_model() -> Any:
     )
 
 
-def _build_image_generator() -> ImageGeneratorNanobananaYunwuAPI | ImageGeneratorOpenRouterAPI:
+async def _release_local_llm_memory() -> None:
+    """Ask a local Ollama to unload its models so ComfyUI gets the GPU to itself.
+
+    Both keep their models in GPU memory between calls. Left alone on one card they
+    push each other into system memory, and a three-minute video job runs for half an
+    hour. Ollama reloads on its next request, which costs a few seconds.
+    """
+    import aiohttp
+
+    base_url = llm_base_url().strip().rstrip("/")
+    root = base_url[:-3] if base_url.endswith("/v1") else base_url
+    if not any(host in root for host in ("//127.0.0.1", "//localhost", "//[::1]")):
+        return
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+            async with session.get(f"{root}/api/ps") as response:
+                if response.status != 200:
+                    return  # a local server, but not Ollama
+                loaded = (await response.json(content_type=None)).get("models") or []
+            for model in loaded:
+                async with session.post(f"{root}/api/generate", json={"model": model.get("name"), "keep_alive": 0}) as response:
+                    await response.read()
+    except Exception:
+        logging.debug("Could not ask the local LLM server to release GPU memory", exc_info=True)
+
+
+def _comfyui_generator(cls: Any, section: str, settings: dict[str, Any] | None = None) -> Any:
+    options = comfyui_options(section)
+    options["before_job"] = _release_local_llm_memory
+    if settings and section == "video":
+        params = dict(options.get("params") or {})
+        params.update(video_params(settings, float(params.get("fps", 16))))
+        if params:
+            options["params"] = params
+    if not options["workflow"]:
+        raise RuntimeError(f"configs/agent.local.yaml {section}.workflow is required when {section}.provider is comfyui")
+    return cls(**{key: value for key, value in options.items() if value != ""})
+
+
+async def _add_voice_track(settings: dict[str, Any], final_video: Any, runtime: ToolRuntimeContext | None, session_id: str) -> dict[str, Any]:
+    """Speak the dialogue onto the finished video when the project asks for it. Never fails the render."""
+    if not settings["voice"]:
+        return {}
+    from utils.voiceover import add_voiceover
+
+    if runtime:
+        runtime.emit_progress("Synthesising dialogue", stage="voiceover", metadata={"session_id": session_id})
+    try:
+        voiced = await asyncio.to_thread(add_voiceover, Path(final_video).parent)
+    except Exception as exc:  # the silent video is still a usable result
+        message = _sanitize_error_text(str(exc))
+        if runtime:
+            runtime.emit_progress(f"Voice track skipped: {message}", stage="voiceover_failed", metadata={"session_id": session_id})
+        return {"voice_lines": 0, "voice_error": message}
+    if runtime:
+        note = f"Voice track added ({voiced['lines']} line(s))" if voiced["lines"] else "The script has no dialogue; no voice track added"
+        runtime.emit_progress(note, stage="voiceover_done", metadata={"session_id": session_id})
+    return {"voice_lines": voiced["lines"]}
+
+
+def _build_image_generator(enhance: bool = False) -> Any:
+    generator = _build_plain_image_generator()
+    if enhance or os.environ.get("AIMAX_IMAGE_ENHANCE", "").strip().lower() in {"1", "true", "yes", "on"}:
+        return EnhancedImageGenerator(generator)
+    return generator
+
+
+def _build_plain_image_generator() -> ImageGeneratorNanobananaYunwuAPI | ImageGeneratorOpenRouterAPI | ImageGeneratorComfyUI:
+    if image_provider() == "comfyui":
+        return _comfyui_generator(ImageGeneratorComfyUI, "image")
     api_key = image_api_key()
     if not api_key:
-        raise RuntimeError("VIMAX_IMAGE_API_KEY, VIMAX_LLM_API_KEY, or configs/agent.local.yaml image/llm api_key is required for image generation")
+        raise RuntimeError("AIMAX_IMAGE_API_KEY, AIMAX_LLM_API_KEY, or configs/agent.local.yaml image/llm api_key is required for image generation")
     model = image_model()
     base_url = image_base_url()
     if api_provider_from_base_url(base_url) == "openrouter":
@@ -585,13 +703,15 @@ def _build_image_generator() -> ImageGeneratorNanobananaYunwuAPI | ImageGenerato
     return ImageGeneratorNanobananaYunwuAPI(api_key=api_key, model=model, base_url=base_url)
 
 
-def _build_video_generator() -> VideoGeneratorVeoYunwuAPI | VideoGeneratorOpenRouterAPI:
+def _build_video_generator(settings: dict[str, Any] | None = None) -> VideoGeneratorVeoYunwuAPI | VideoGeneratorOpenRouterAPI | VideoGeneratorComfyUI:
+    provider = video_provider()
+    if provider == "comfyui":
+        return _comfyui_generator(VideoGeneratorComfyUI, "video", settings)
     api_key = video_api_key()
     if not api_key:
-        raise RuntimeError("VIMAX_VIDEO_API_KEY, VIMAX_LLM_API_KEY, or configs/agent.local.yaml video/llm api_key is required for video generation")
+        raise RuntimeError("AIMAX_VIDEO_API_KEY, AIMAX_LLM_API_KEY, or configs/agent.local.yaml video/llm api_key is required for video generation")
     model = video_model()
     base_url = video_base_url()
-    provider = video_provider().strip().lower()
     if provider == "openrouter":
         return VideoGeneratorOpenRouterAPI(api_key=api_key, model=model, base_url=base_url)
     if provider == "yunwu":
@@ -609,7 +729,7 @@ def _build_embedding_model() -> Any:
     base_url = embedding_base_url()
     provider = embedding_model_provider().strip().lower()
     if not api_key or not base_url:
-        raise RuntimeError("VIMAX_EMBEDDING_API_KEY or configs/agent.local.yaml embedding api_key/base_url is required for novel planning")
+        raise RuntimeError("AIMAX_EMBEDDING_API_KEY or configs/agent.local.yaml embedding api_key/base_url is required for novel planning")
     if provider != "openai":
         raise RuntimeError(f"Unsupported embedding model_provider: {provider}")
     return OpenAIEmbeddings(model=embedding_model(), api_key=api_key, base_url=base_url)
@@ -619,14 +739,14 @@ def _build_reranker() -> RerankerBgeSiliconapi:
     api_key = reranker_api_key()
     base_url = reranker_base_url()
     if not api_key or not base_url:
-        raise RuntimeError("VIMAX_RERANKER_API_KEY or configs/agent.local.yaml reranker api_key/base_url is required for novel planning")
+        raise RuntimeError("AIMAX_RERANKER_API_KEY or configs/agent.local.yaml reranker api_key/base_url is required for novel planning")
     return RerankerBgeSiliconapi(api_key=api_key, base_url=base_url, model=reranker_model())
 
 
 def _build_novel_pipeline(working_dir: Path) -> Novel2MoviePipeline:
     api_key = llm_api_key()
     if not api_key:
-        raise RuntimeError("VIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for novel planning")
+        raise RuntimeError("AIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for novel planning")
     base_url = llm_base_url()
     model = llm_model()
     dummy = _UnavailableGenerator()
@@ -647,7 +767,7 @@ def _build_novel_pipeline(working_dir: Path) -> Novel2MoviePipeline:
 def _build_novel_render_pipeline(working_dir: Path, chat_model: Any, image_generator: Any, video_generator: Any, num_image_candidates: int = DEFAULT_IMAGE_CANDIDATES) -> Novel2MoviePipeline:
     api_key = llm_api_key()
     if not api_key:
-        raise RuntimeError("VIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for novel rendering")
+        raise RuntimeError("AIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for novel rendering")
     base_url = llm_base_url()
     model = llm_model()
     script_pipeline = Script2VideoPipeline(chat_model=chat_model, image_generator=image_generator, video_generator=video_generator, working_dir=str(working_dir / "videos"), num_image_candidates=num_image_candidates)
@@ -756,7 +876,7 @@ def _resolve_artifact_path(working_dir: Path, revision_target: str) -> Path:
 
 async def _revise_artifact_with_llm(chat_model: Any, target: str, current_text: str, instruction: str) -> str:
     prompt = (
-        "Revise this ViMax structured artifact exactly as requested. "
+        "Revise this AiMax structured artifact exactly as requested. "
         "Return only the complete replacement file content, with no Markdown fences or explanation. "
         "If the file is JSON, preserve valid JSON and the existing schema shape.\n\n"
         f"Target: {target}\n"

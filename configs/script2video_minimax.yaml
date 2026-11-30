@@ -1,21 +1,25 @@
-# Example configuration using MiniMax as the chat model provider.
-# MiniMax M3 is used via its OpenAI-compatible API.
+# “剧本转视频”直跑管线的示例配置：对话模型使用 MiniMax。
+# MiniMax M3 通过其 OpenAI 兼容接口调用。
 #
-# Set your API key below or export MINIMAX_API_KEY in the environment.
-# Available models:
-#   - MiniMax-M3             (latest, recommended)
-#   - MiniMax-M2.7           (previous generation)
-#   - MiniMax-M2.7-highspeed (fast variant)
+# 密钥可以填在下面，也可以在环境变量里设置 MINIMAX_API_KEY。
+# 可用模型：
+#   - MiniMax-M3             （最新，推荐）
+#   - MiniMax-M2.7           （上一代）
+#   - MiniMax-M2.7-highspeed （高速版）
+#
+# 限流字段 max_requests_per_minute / max_requests_per_day 设为 null 表示不限流。
 
+# 对话模型：提取角色、写分镜和各类提示词。
 chat_model:
   init_args:
     model: MiniMax-M3
     model_provider: minimax
-    api_key:  # leave empty to use the MINIMAX_API_KEY environment variable
-    # base_url is auto-resolved to https://api.minimax.io/v1
+    api_key:  # 留空则使用环境变量 MINIMAX_API_KEY
+    # base_url 会自动解析为 https://api.minimax.io/v1，无需填写
   max_requests_per_minute: null
   max_requests_per_day: null
 
+# 图像生成：角色肖像和关键帧。class_path 写成 tools.<类名>，init_args 是构造参数。
 image_generator:
   class_path: tools.ImageGeneratorNanobananaGoogleAPI
   init_args:
@@ -23,6 +27,7 @@ image_generator:
   max_requests_per_minute: 2
   max_requests_per_day: 50
 
+# 视频生成：把关键帧变成镜头片段。
 video_generator:
   class_path: tools.VideoGeneratorVeoGoogleAPI
   init_args:
@@ -30,4 +35,5 @@ video_generator:
   max_requests_per_minute: 2
   max_requests_per_day: 50
 
+# 产物输出目录。已存在的产物会被跳过，重新运行即可断点续跑。
 working_dir: .working_dir/script2video

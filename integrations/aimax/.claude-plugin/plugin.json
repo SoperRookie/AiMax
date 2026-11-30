@@ -1,7 +1,7 @@
 {
-  "name": "vimax",
+  "name": "aimax",
   "version": "0.1.0",
-  "description": "Plan storyboards, render videos, and inspect artifacts using ViMax.",
+  "description": "Plan storyboards, render videos, and inspect artifacts using AiMax.",
   "author": { "name": "HKUDS" },
   "repository": "https://github.com/HKUDS/ViMax",
   "license": "MIT"

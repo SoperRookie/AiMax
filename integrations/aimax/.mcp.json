@@ -1,7 +1,7 @@
 {
   "mcpServers": {
-    "vimax": {
-      "command": "vimax",
+    "aimax": {
+      "command": "aimax",
       "args": ["mcp"]
     }
   }

@@ -8,7 +8,7 @@ const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.json']);
 export async function readSessionState(repoRoot) {
   const fallback = {activeSessionId: '', sessions: []};
   try {
-    const payload = JSON.parse(await readFile(path.join(repoRoot, '.vimax', 'sessions.json'), 'utf8'));
+    const payload = JSON.parse(await readFile(path.join(repoRoot, '.aimax', 'sessions.json'), 'utf8'));
     const records = Object.values(payload.sessions ?? {})
       .filter((record) => record && typeof record === 'object')
       .map(sanitizeSession);
@@ -24,7 +24,7 @@ export async function readSessionState(repoRoot) {
 
 export async function deleteSession(repoRoot, sessionId) {
   assertSessionId(sessionId);
-  const statePath = path.join(repoRoot, '.vimax', 'sessions.json');
+  const statePath = path.join(repoRoot, '.aimax', 'sessions.json');
   const payload = JSON.parse(await readFile(statePath, 'utf8'));
   const sessions = payload.sessions && typeof payload.sessions === 'object' ? payload.sessions : {};
   if (!sessions[sessionId]) throw new Error('Project not found');
@@ -48,9 +48,10 @@ export async function deleteSession(repoRoot, sessionId) {
 
 export async function readSessionHistory(repoRoot, sessionId) {
   assertSessionId(sessionId);
-  const logPath = path.join(repoRoot, '.vimax', 'logs', 'loop_history.jsonl');
+  const logPath = path.join(repoRoot, '.aimax', 'logs', 'loop_history.jsonl');
   try {
-    const lines = (await readFile(logPath, 'utf8')).split(/\r?\n/).filter(Boolean);
+    // A project whose only turn was cut short has no agent history yet.
+    const lines = (await readFile(logPath, 'utf8').catch(() => '')).split(/\r?\n/).filter(Boolean);
     const messages = [];
     for (const line of lines) {
       let record;
@@ -89,10 +90,48 @@ export async function readSessionHistory(repoRoot, sessionId) {
         });
       }
     }
-    return messages.slice(-120);
+    return (await withInterruptedTurns(repoRoot, sessionId, messages)).slice(-120);
   } catch {
     return [];
   }
+}
+
+/** Add the turns that were cut short (noted by the web server) at their place in time. */
+async function withInterruptedTurns(repoRoot, sessionId, messages) {
+  let lines;
+  try {
+    lines = (await readFile(path.join(repoRoot, '.aimax', 'logs', 'interrupted_turns.jsonl'), 'utf8')).split(/\r?\n/).filter(Boolean);
+  } catch {
+    return messages;
+  }
+  const merged = [...messages];
+  lines.forEach((line, index) => {
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (record.session_id !== sessionId || !record.raw_user_input) return;
+    const createdAt = String(record.created_at || '');
+    merged.push(
+      {id: `interrupted-${index}-user`, role: 'user', text: displayUserInput(record.raw_user_input), createdAt},
+      {
+        id: `interrupted-${index}-activity`,
+        role: 'activity',
+        text: String(record.last_progress || 'Stopped before it finished'),
+        tool: String(record.tool || 'runtime'),
+        status: 'error',
+        stage: 'interrupted',
+        createdAt,
+      },
+    );
+  });
+  // A stable sort keeps each turn's own messages in order.
+  return merged
+    .map((message, index) => ({message, index}))
+    .sort((left, right) => left.message.createdAt.localeCompare(right.message.createdAt) || left.index - right.index)
+    .map((entry) => entry.message);
 }
 
 export async function storeWorkspaceUpload(repoRoot, sessionId, fileName, data) {
@@ -198,6 +237,41 @@ export async function listSessionArtifacts(repoRoot, sessionId) {
   return artifacts.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
+const GENERATION_MODES = ['idea2video', 'script2video', 'novel2video'];
+const MAX_DURATION_SECONDS = 600;
+
+/** Keep only the generation settings the Python side understands, with safe values. */
+export function normalizeGenerationSettings(input) {
+  const source = input && typeof input === 'object' ? input : {};
+  const duration = Number(source.duration_seconds);
+  return {
+    mode: GENERATION_MODES.includes(source.mode) ? source.mode : '',
+    duration_seconds: Number.isFinite(duration) && duration > 0 ? Math.min(Math.round(duration), MAX_DURATION_SECONDS) : 0,
+    enhance_images: source.enhance_images === true,
+    voice: source.voice === true,
+  };
+}
+
+export async function readGenerationSettings(repoRoot, sessionId) {
+  const settingsPath = path.join(resolveSessionRoot(repoRoot, sessionId), '.generation_settings.json');
+  try {
+    return normalizeGenerationSettings(JSON.parse(await readFile(settingsPath, 'utf8')));
+  } catch {
+    return normalizeGenerationSettings({});
+  }
+}
+
+export async function saveGenerationSettings(repoRoot, sessionId, input) {
+  const sessionRoot = resolveSessionRoot(repoRoot, sessionId);
+  const settings = normalizeGenerationSettings(input);
+  await mkdir(sessionRoot, {recursive: true});
+  const settingsPath = path.join(sessionRoot, '.generation_settings.json');
+  const temporaryPath = `${settingsPath}.${process.pid}.tmp`;
+  await writeFile(temporaryPath, JSON.stringify(settings, null, 2), 'utf8');
+  await rename(temporaryPath, settingsPath);
+  return settings;
+}
+
 export function resolveArtifactPath(repoRoot, sessionId, relativePath) {
   const sessionRoot = resolveSessionRoot(repoRoot, sessionId);
   const candidate = path.resolve(sessionRoot, String(relativePath || ''));
@@ -255,7 +329,7 @@ function validateUploadName(fileName) {
 }
 
 async function removeSessionLogRecords(repoRoot, sessionId) {
-  const logsRoot = path.join(repoRoot, '.vimax', 'logs');
+  const logsRoot = path.join(repoRoot, '.aimax', 'logs');
   let entries;
   try {
     entries = await readdir(logsRoot, {withFileTypes: true});
