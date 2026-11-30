@@ -48,31 +48,31 @@ def config_value(section: str, key: str, env_names: list[str], default: str = ""
 
 
 def llm_model(workspace_root: str | Path = ".") -> str:
-    return config_value("llm", "model", ["AVMAX_LLM_MODEL"], DEFAULT_LLM_MODEL, workspace_root)
+    return config_value("llm", "model", ["AIMAX_LLM_MODEL"], DEFAULT_LLM_MODEL, workspace_root)
 
 
 def llm_model_provider(workspace_root: str | Path = ".") -> str:
-    return config_value("llm", "model_provider", ["AVMAX_LLM_MODEL_PROVIDER"], DEFAULT_LLM_MODEL_PROVIDER, workspace_root)
+    return config_value("llm", "model_provider", ["AIMAX_LLM_MODEL_PROVIDER"], DEFAULT_LLM_MODEL_PROVIDER, workspace_root)
 
 
 def llm_base_url(workspace_root: str | Path = ".") -> str:
-    return config_value("llm", "base_url", ["AVMAX_LLM_BASE_URL"], DEFAULT_LLM_BASE_URL, workspace_root)
+    return config_value("llm", "base_url", ["AIMAX_LLM_BASE_URL"], DEFAULT_LLM_BASE_URL, workspace_root)
 
 
 def llm_api_key(workspace_root: str | Path = ".") -> str:
-    return config_value("llm", "api_key", ["AVMAX_LLM_API_KEY", "AVMAX_API_KEY"], "", workspace_root)
+    return config_value("llm", "api_key", ["AIMAX_LLM_API_KEY", "AIMAX_API_KEY"], "", workspace_root)
 
 
 def image_model(workspace_root: str | Path = ".") -> str:
-    return config_value("image", "model", ["AVMAX_IMAGE_MODEL"], DEFAULT_IMAGE_MODEL, workspace_root)
+    return config_value("image", "model", ["AIMAX_IMAGE_MODEL"], DEFAULT_IMAGE_MODEL, workspace_root)
 
 
 def image_base_url(workspace_root: str | Path = ".") -> str:
-    return config_value("image", "base_url", ["AVMAX_IMAGE_BASE_URL"], DEFAULT_IMAGE_BASE_URL, workspace_root)
+    return config_value("image", "base_url", ["AIMAX_IMAGE_BASE_URL"], DEFAULT_IMAGE_BASE_URL, workspace_root)
 
 
 def image_api_key(workspace_root: str | Path = ".") -> str:
-    return config_value("image", "api_key", ["AVMAX_IMAGE_API_KEY", "AVMAX_LLM_API_KEY", "AVMAX_API_KEY"], llm_api_key(workspace_root), workspace_root)
+    return config_value("image", "api_key", ["AIMAX_IMAGE_API_KEY", "AIMAX_LLM_API_KEY", "AIMAX_API_KEY"], llm_api_key(workspace_root), workspace_root)
 
 
 def image_num_candidates(workspace_root: str | Path = ".") -> int:
@@ -81,43 +81,43 @@ def image_num_candidates(workspace_root: str | Path = ".") -> int:
 
 
 def embedding_model(workspace_root: str | Path = ".") -> str:
-    return config_value("embedding", "model", ["AVMAX_EMBEDDING_MODEL"], DEFAULT_EMBEDDING_MODEL, workspace_root)
+    return config_value("embedding", "model", ["AIMAX_EMBEDDING_MODEL"], DEFAULT_EMBEDDING_MODEL, workspace_root)
 
 
 def embedding_model_provider(workspace_root: str | Path = ".") -> str:
-    return config_value("embedding", "model_provider", ["AVMAX_EMBEDDING_MODEL_PROVIDER"], DEFAULT_EMBEDDING_MODEL_PROVIDER, workspace_root)
+    return config_value("embedding", "model_provider", ["AIMAX_EMBEDDING_MODEL_PROVIDER"], DEFAULT_EMBEDDING_MODEL_PROVIDER, workspace_root)
 
 
 def embedding_base_url(workspace_root: str | Path = ".") -> str:
-    return config_value("embedding", "base_url", ["AVMAX_EMBEDDING_BASE_URL"], "", workspace_root)
+    return config_value("embedding", "base_url", ["AIMAX_EMBEDDING_BASE_URL"], "", workspace_root)
 
 
 def embedding_api_key(workspace_root: str | Path = ".") -> str:
-    return config_value("embedding", "api_key", ["AVMAX_EMBEDDING_API_KEY"], "", workspace_root)
+    return config_value("embedding", "api_key", ["AIMAX_EMBEDDING_API_KEY"], "", workspace_root)
 
 
 def reranker_model(workspace_root: str | Path = ".") -> str:
-    return config_value("reranker", "model", ["AVMAX_RERANKER_MODEL"], DEFAULT_RERANKER_MODEL, workspace_root)
+    return config_value("reranker", "model", ["AIMAX_RERANKER_MODEL"], DEFAULT_RERANKER_MODEL, workspace_root)
 
 
 def reranker_base_url(workspace_root: str | Path = ".") -> str:
-    return config_value("reranker", "base_url", ["AVMAX_RERANKER_BASE_URL"], "", workspace_root)
+    return config_value("reranker", "base_url", ["AIMAX_RERANKER_BASE_URL"], "", workspace_root)
 
 
 def reranker_api_key(workspace_root: str | Path = ".") -> str:
-    return config_value("reranker", "api_key", ["AVMAX_RERANKER_API_KEY"], "", workspace_root)
+    return config_value("reranker", "api_key", ["AIMAX_RERANKER_API_KEY"], "", workspace_root)
 
 
 def video_model(workspace_root: str | Path = ".") -> str:
-    return config_value("video", "model", ["AVMAX_VIDEO_MODEL"], DEFAULT_VIDEO_MODEL, workspace_root)
+    return config_value("video", "model", ["AIMAX_VIDEO_MODEL"], DEFAULT_VIDEO_MODEL, workspace_root)
 
 
 def video_base_url(workspace_root: str | Path = ".") -> str:
-    return config_value("video", "base_url", ["AVMAX_VIDEO_BASE_URL"], DEFAULT_VIDEO_BASE_URL, workspace_root)
+    return config_value("video", "base_url", ["AIMAX_VIDEO_BASE_URL"], DEFAULT_VIDEO_BASE_URL, workspace_root)
 
 
 def video_api_key(workspace_root: str | Path = ".") -> str:
-    return config_value("video", "api_key", ["AVMAX_VIDEO_API_KEY", "AVMAX_LLM_API_KEY", "AVMAX_API_KEY"], llm_api_key(workspace_root), workspace_root)
+    return config_value("video", "api_key", ["AIMAX_VIDEO_API_KEY", "AIMAX_LLM_API_KEY", "AIMAX_API_KEY"], llm_api_key(workspace_root), workspace_root)
 
 
 def api_provider_from_base_url(base_url: str) -> str:
@@ -131,7 +131,7 @@ def api_provider_from_base_url(base_url: str) -> str:
 
 def image_provider(workspace_root: str | Path = ".") -> str:
     """Explicit image.provider (needed for local backends such as comfyui), else inferred from image.base_url."""
-    explicit = config_value("image", "provider", ["AVMAX_IMAGE_PROVIDER"], "", workspace_root).strip().lower()
+    explicit = config_value("image", "provider", ["AIMAX_IMAGE_PROVIDER"], "", workspace_root).strip().lower()
     return explicit or api_provider_from_base_url(image_base_url(workspace_root))
 
 
@@ -142,7 +142,7 @@ def video_provider(workspace_root: str | Path = ".") -> str:
     only configure base_url for them. A local backend such as comfyui has no
     recognisable domain and must be named with ``provider``.
     """
-    explicit = config_value("video", "provider", ["AVMAX_VIDEO_PROVIDER"], "", workspace_root).strip().lower()
+    explicit = config_value("video", "provider", ["AIMAX_VIDEO_PROVIDER"], "", workspace_root).strip().lower()
     return explicit or api_provider_from_base_url(video_base_url(workspace_root))
 
 
@@ -150,7 +150,7 @@ def comfyui_options(section: str, workspace_root: str | Path = ".") -> dict[str,
     """Constructor arguments for the ComfyUI generator configured in *section* ("image" or "video")."""
     payload = load_agent_config(workspace_root).get(section, {})
     payload = payload if isinstance(payload, dict) else {}
-    prefix = f"AVMAX_{section.upper()}"
+    prefix = f"AIMAX_{section.upper()}"
     root = Path(workspace_root).resolve()
 
     def workflow_path(key: str) -> str:

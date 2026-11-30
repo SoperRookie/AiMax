@@ -12,14 +12,14 @@ ROOT="$(cd -P "$(dirname "$SOURCE")" && pwd)"
 usage() {
   cat <<EOF
 Usage:
-  avmax tui                         Resume the current active session
-  avmax tui new                     Create and activate a new empty session
-  avmax tui resume                  Resume the current active session
-  avmax tui resume <session_id>     Resume a specific existing session
-  avmax tui --new-session           Same as: avmax tui new
-  avmax tui --session <session_id>  Same as: avmax tui resume <session_id>
-  avmax web                         Start the AvMax Web development server
-  avmax web start                   Serve a built AvMax Web app
+  aimax tui                         Resume the current active session
+  aimax tui new                     Create and activate a new empty session
+  aimax tui resume                  Resume the current active session
+  aimax tui resume <session_id>     Resume a specific existing session
+  aimax tui --new-session           Same as: aimax tui new
+  aimax tui --session <session_id>  Same as: aimax tui resume <session_id>
+  aimax web                         Start the AiMax Web development server
+  aimax web start                   Serve a built AiMax Web app
 EOF
 }
 

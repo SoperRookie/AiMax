@@ -14,7 +14,7 @@ def validate_image_candidate_count(value: object) -> int:
 
 
 def image_candidate_count_from_config(config: dict) -> int:
-    override = os.environ.get("AVMAX_IMAGE_NUM_CANDIDATES")
+    override = os.environ.get("AIMAX_IMAGE_NUM_CANDIDATES")
     if override is not None:
         return validate_image_candidate_count(override)
     section = config.get("image_selection", {})

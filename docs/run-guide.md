@@ -1,4 +1,4 @@
-# AvMax 运行指南
+# AiMax 运行指南
 
 ## 环境准备
 
@@ -9,7 +9,7 @@
 | Python | 3.12 或更高 | 智能体、管线、MCP 服务 |
 | uv | 最新版 | 管理 Python 依赖和虚拟环境 |
 | Node.js + npm | 20 或更高 | 终端界面(`ui/`)和 Web 界面(`web/`) |
-| Git Bash | 随 Git for Windows 安装 | 仅 Windows:运行仓库根目录的 `./avmax` 启动脚本 |
+| Git Bash | 随 Git for Windows 安装 | 仅 Windows:运行仓库根目录的 `./aimax` 启动脚本 |
 
 只用命令行智能体或直跑管线时,可以不装 Node.js。
 
@@ -67,17 +67,17 @@ Copy-Item configs/agent.example.yaml configs/agent.local.yaml
 - 图像和视频的实现由 `base_url` 的域名决定,只识别 `openrouter.ai` 和 `yunwu.ai`,没有单独的 provider 配置项。
 - `image` 和 `video` 的 `api_key` 留空时,会回退使用 `llm` 的 Key。
 
-每个值都能用环境变量覆盖,且环境变量优先。命名规则是 `AVMAX_<段>_<键>`,例如:
+每个值都能用环境变量覆盖,且环境变量优先。命名规则是 `AIMAX_<段>_<键>`,例如:
 
 ```powershell
-$env:AVMAX_LLM_MODEL = "<模型名>"
-$env:AVMAX_LLM_BASE_URL = "<接口地址>"
-$env:AVMAX_LLM_API_KEY = "<你的 Key>"
-$env:AVMAX_IMAGE_API_KEY = "<你的 Key>"
-$env:AVMAX_VIDEO_API_KEY = "<你的 Key>"
+$env:AIMAX_LLM_MODEL = "<模型名>"
+$env:AIMAX_LLM_BASE_URL = "<接口地址>"
+$env:AIMAX_LLM_API_KEY = "<你的 Key>"
+$env:AIMAX_IMAGE_API_KEY = "<你的 Key>"
+$env:AIMAX_VIDEO_API_KEY = "<你的 Key>"
 ```
 
-`AVMAX_API_KEY` 可作为 llm、image、video 三者共用的兜底 Key。
+`AIMAX_API_KEY` 可作为 llm、image、video 三者共用的兜底 Key。
 
 ### 直跑管线(`main_idea2video.py`、`main_script2video.py`)
 
@@ -96,7 +96,7 @@ $env:AVMAX_VIDEO_API_KEY = "<你的 Key>"
 | 入口 | 启动命令 | 适用场景 |
 | --- | --- | --- |
 | 智能体 REPL | `uv run python main_agent.py` | 命令行对话,最快验证配置 |
-| 终端界面 | `./avmax tui` | 在终端里用图形化的会话界面 |
+| 终端界面 | `./aimax tui` | 在终端里用图形化的会话界面 |
 | Web 界面 | `npm run dev`(在 `web/` 下) | 浏览器操作,访问 http://127.0.0.1:4173 |
 | 直跑管线 | `uv run python main_idea2video.py` | 不经对话,一次性从输入跑到成片 |
 | MCP 服务 | `uv run python main_mcp.py` | 供 Claude Code、Codex 等客户端调用 |
@@ -123,9 +123,9 @@ uv run python main_agent.py --jsonl              # 每行输出一个 JSON 事�
 先装好 `ui/` 的依赖,然后在 Git Bash 里执行:
 
 ```bash
-./avmax tui                        # 恢复当前会话
-./avmax tui new                    # 新建会话
-./avmax tui resume <session_id>    # 恢复指定会话
+./aimax tui                        # 恢复当前会话
+./aimax tui new                    # 新建会话
+./aimax tui resume <session_id>    # 恢复指定会话
 ```
 
 ### Web 界面
@@ -136,7 +136,7 @@ npm run dev                        # 开发模式
 npm run build && npm run start     # 构建后以生产模式运行
 ```
 
-默认地址是 http://127.0.0.1:4173,可用 `AVMAX_WEB_HOST` 和 `AVMAX_WEB_PORT` 修改。在 Git Bash 里也可以用 `./avmax web` 和 `./avmax web start`。
+默认地址是 http://127.0.0.1:4173,可用 `AIMAX_WEB_HOST` 和 `AIMAX_WEB_PORT` 修改。在 Git Bash 里也可以用 `./aimax web` 和 `./aimax web start`。
 
 ### 直跑管线
 
@@ -156,7 +156,7 @@ uv sync --extra mcp
 uv run python main_mcp.py
 ```
 
-服务通过 stdio 提供 `avmax_plan`、`avmax_render`、`avmax_status`、`avmax_agent` 四个工具。每个工作区同一时间只能跑一个任务,客户端断开后任务仍会继续。
+服务通过 stdio 提供 `aimax_plan`、`aimax_render`、`aimax_status`、`aimax_agent` 四个工具。每个工作区同一时间只能跑一个任务,客户端断开后任务仍会继续。
 
 ## 产物位置
 
@@ -168,8 +168,8 @@ uv run python main_mcp.py
 | `.working_dir/<session_id>/script2video/` | 智能体运行时的 script2video 产物 |
 | `.working_dir/<session_id>/novel2video/` | 智能体运行时的 novel2video 产物 |
 | `.working_dir/idea2video/`、`.working_dir/script2video/` | 直跑管线的产物,由配置里的 `working_dir` 决定 |
-| `.avmax/sessions.json` | 会话索引:当前会话、阶段、过期标记 |
-| `.avmax/memory.md` | 用户偏好 |
+| `.aimax/sessions.json` | 会话索引:当前会话、阶段、过期标记 |
+| `.aimax/memory.md` | 用户偏好 |
 
 想重新生成某一步,删掉对应的产物文件再运行即可,已存在的产物不会重做。
 
@@ -189,16 +189,16 @@ npm --prefix web test                                # Web 界面测试(vitest)
 
 在 Windows 上有三件事和其他平台不同:
 
-- `./avmax` 是 bash 脚本,只能在 Git Bash 里运行,PowerShell 里用不了。`uv run python ...` 和 `npm ...` 命令在 PowerShell 里正常。
+- `./aimax` 是 bash 脚本,只能在 Git Bash 里运行,PowerShell 里用不了。`uv run python ...` 和 `npm ...` 命令在 PowerShell 里正常。
 - `uv run pytest` 会有 2 个测试失败,属于平台问题:`test_concurrent_creates_do_not_lose_sessions` 和 `test_todo_write_then_read_persists_items_and_logs`。
-- 会话索引的文件锁依赖 `fcntl`,Windows 上不生效。不要在同一个工作区同时开多个智能体进程,否则 `.avmax/sessions.json` 可能丢数据。
+- 会话索引的文件锁依赖 `fcntl`,Windows 上不生效。不要在同一个工作区同时开多个智能体进程,否则 `.aimax/sessions.json` 可能丢数据。
 
 | 现象 | 原因与处理 |
 | --- | --- |
 | `error: ui dependencies are missing` | 没装终端界面依赖,执行 `npm --prefix ui ci` |
 | `error: web dependencies are missing` | 没装 Web 依赖,在 `web/` 下执行 `npm install` |
-| `error: web build is missing` | `./avmax web start` 前需先在 `web/` 下执行 `npm run build` |
+| `error: web build is missing` | `./aimax web start` 前需先在 `web/` 下执行 `npm run build` |
 | 智能体启动正常但调用模型报鉴权错误 | `configs/agent.local.yaml` 不存在或 `api_key` 为空;文件缺失时不会报错,而是静默使用内置默认地址 |
 | 渲染时找不到图像或视频实现 | `image`/`video` 的 `base_url` 域名不是 `openrouter.ai` 或 `yunwu.ai` |
-| 智能体提示 `run_shell is disabled` | 该工具默认关闭,需要时设置 `AVMAX_ENABLE_RUN_SHELL=1` |
+| 智能体提示 `run_shell is disabled` | 该工具默认关闭,需要时设置 `AIMAX_ENABLE_RUN_SHELL=1` |
 | 读写中文文本报编码错误 | 中文 Windows 默认 GBK,代码里读写文件要显式写 `encoding="utf-8"` |

@@ -9,21 +9,21 @@ from pydantic import Field, StrictBool
 from .mcp_jobs import MCPJobs
 
 INSTRUCTIONS = (
-    "AvMax is a video production tool. Ask the user to confirm the chosen workflow and "
+    "AiMax is a video production tool. Ask the user to confirm the chosen workflow and "
     "source before starting planning. Ask separately before starting a render; planning "
     "approval never authorizes paid image/video generation. Set confirmed=true only after "
-    "that explicit user approval. Poll avmax_status using the returned job ID, and present "
+    "that explicit user approval. Poll aimax_status using the returned job ID, and present "
     "the resulting artifacts. Do not start another job just to check progress. "
-    "Use avmax_agent when the user wants to delegate a chat turn or draft to the AvMax "
+    "Use aimax_agent when the user wants to delegate a chat turn or draft to the AiMax "
     "agent itself; it cannot run the planning or rendering pipelines."
 )
 
 
 def build_server(jobs: MCPJobs) -> MCPServer:
-    server = MCPServer("AvMax", instructions=INSTRUCTIONS)
+    server = MCPServer("AiMax", instructions=INSTRUCTIONS)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
-    def avmax_plan(
+    def aimax_plan(
         workflow: Literal["idea2video", "script2video", "novel2video"],
         source: Annotated[str, Field(min_length=1, max_length=200_000)],
         confirmed: StrictBool = False,
@@ -31,7 +31,7 @@ def build_server(jobs: MCPJobs) -> MCPServer:
         requirements: Annotated[str, Field(max_length=4096)] = "",
         style: Annotated[str, Field(max_length=1024)] = "",
     ) -> dict[str, Any]:
-        """Start text-only storyboard planning in a new AvMax project after explicit user confirmation."""
+        """Start text-only storyboard planning in a new AiMax project after explicit user confirmation."""
         if not confirmed:
             return {"status": "confirmation_required", "message": "Ask the user to confirm the workflow and source before planning."}
         if not source.strip():
@@ -45,33 +45,33 @@ def build_server(jobs: MCPJobs) -> MCPServer:
         })
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
-    def avmax_render(session_id: str, confirmed: StrictBool = False) -> dict[str, Any]:
+    def aimax_render(session_id: str, confirmed: StrictBool = False) -> dict[str, Any]:
         """Start a background video render for an existing project after separate user confirmation."""
         if not confirmed:
             return {"status": "confirmation_required", "message": "Ask the user to confirm rendering and provider usage separately."}
         try:
             jobs.project(session_id)
         except (ValueError, KeyError):
-            return {"status": "not_found", "message": "No project with that AvMax session ID exists in this workspace."}
+            return {"status": "not_found", "message": "No project with that AiMax session ID exists in this workspace."}
         return jobs.start("render", {"session_id": session_id})
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True))
-    def avmax_agent(
+    def aimax_agent(
         prompt: Annotated[str, Field(min_length=1, max_length=32_000)],
         session_id: str = "",
     ) -> dict[str, Any]:
-        """Delegate one chat turn to the AvMax agent for ideas, drafts, or project artifact review. Uses the AvMax text model; cannot plan or render."""
+        """Delegate one chat turn to the AiMax agent for ideas, drafts, or project artifact review. Uses the AiMax text model; cannot plan or render."""
         if not prompt.strip():
             return {"status": "invalid_input", "message": "Provide a nonempty prompt."}
         if session_id:
             try:
                 jobs.project(session_id)
             except (ValueError, KeyError):
-                return {"status": "not_found", "message": "No project with that AvMax session ID exists in this workspace."}
+                return {"status": "not_found", "message": "No project with that AiMax session ID exists in this workspace."}
         return jobs.start("agent", {"session_id": session_id, "prompt": prompt.strip()})
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
-    def avmax_status(job_id: str = "", session_id: str = "") -> dict[str, Any]:
+    def aimax_status(job_id: str = "", session_id: str = "") -> dict[str, Any]:
         """Inspect a job's progress and artifacts by job_id, or list an existing project's artifacts by session_id."""
         if bool(job_id) == bool(session_id):
             return {"status": "invalid_input", "message": "Provide exactly one of job_id or session_id."}

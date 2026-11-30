@@ -1,10 +1,10 @@
 {
-  "name": "avmax-local",
-  "interface": { "displayName": "AvMax Plugins" },
+  "name": "aimax-local",
+  "interface": { "displayName": "AiMax Plugins" },
   "plugins": [
     {
-      "name": "avmax",
-      "source": { "source": "local", "path": "./integrations/avmax" },
+      "name": "aimax",
+      "source": { "source": "local", "path": "./integrations/aimax" },
       "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
       "category": "Productivity"
     }

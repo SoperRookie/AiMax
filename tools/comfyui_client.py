@@ -198,7 +198,7 @@ class ComfyUIClient:
             raise ComfyUIError(f"Cannot reach ComfyUI at {self.base_url}. Is it running? ({exc})") from exc
 
     async def upload_image(self, data: bytes, extension: str = "png") -> str:
-        name = f"avmax_{hashlib.sha1(data).hexdigest()[:16]}.{extension.lstrip('.').lower() or 'png'}"
+        name = f"aimax_{hashlib.sha1(data).hexdigest()[:16]}.{extension.lstrip('.').lower() or 'png'}"
         form = aiohttp.FormData()
         form.add_field("image", data, filename=name, content_type="application/octet-stream")
         form.add_field("overwrite", "true")
@@ -256,7 +256,7 @@ class ComfyUIClient:
 
     async def run(self, workflow: dict[str, Any], extensions: tuple[str, ...], progress: Any = None) -> tuple[bytes, str]:
         """Queue *workflow*, wait for it, and return (bytes, extension) of its output."""
-        status, payload = await self._request("POST", "/prompt", json={"prompt": workflow, "client_id": f"avmax-{random.getrandbits(32):08x}"})
+        status, payload = await self._request("POST", "/prompt", json={"prompt": workflow, "client_id": f"aimax-{random.getrandbits(32):08x}"})
         if status >= 400 or "prompt_id" not in payload:
             raise ComfyUIError(f"ComfyUI rejected the workflow (HTTP {status}): {_describe_submit_error(payload)}")
         prompt_id = payload["prompt_id"]

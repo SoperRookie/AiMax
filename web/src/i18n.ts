@@ -1,6 +1,6 @@
 export type Lang = 'en' | 'zh' | 'ja';
 
-export const LANG_STORAGE_KEY = 'avmax-web-lang';
+export const LANG_STORAGE_KEY = 'aimax-web-lang';
 
 // Source strings are English; each table below maps them to one language.
 // A string missing from a table is shown in English. Keep the tables' keys
@@ -56,18 +56,18 @@ const ZH: Record<string, string> = {
   'What should we create?': '今天想做什么视频？',
   'Pick a starting point, or describe your video below.': '选择一个起点，或直接在下方描述你的视频。',
   'Idea to video': '创意转视频',
-  'Start from one line. AvMax writes the story, script and storyboard.': '从一句话开始，AvMax 负责写故事、剧本和分镜。',
+  'Start from one line. AiMax writes the story, script and storyboard.': '从一句话开始，AiMax 负责写故事、剧本和分镜。',
   'Use the idea2video workflow. My idea: ': '使用 idea2video 工作流。我的创意是：',
   'Script to video': '剧本转视频',
   'Bring a finished script and go straight to characters and shots.': '带上写好的剧本，直接进入角色和镜头设计。',
   'Use the script2video workflow. Here is my script:\n': '使用 script2video 工作流。这是我的剧本：\n',
   'Novel to video': '小说转视频',
-  'Upload a long text. AvMax extracts events and scenes to adapt.': '上传长篇文本，AvMax 提取事件和场景进行改编。',
+  'Upload a long text. AiMax extracts events and scenes to adapt.': '上传长篇文本，AiMax 提取事件和场景进行改编。',
   'Use the novel2video workflow with the novel I uploaded.': '使用 novel2video 工作流，改编我上传的小说。',
 
   // Composer
   'Describe what you want to make': '描述你想做的视频',
-  'Message AvMax': '给 AvMax 发消息',
+  'Message AiMax': '给 AiMax 发消息',
   'to send': '发送',
   'for a new line': '换行',
   'for commands': '命令',
@@ -85,7 +85,7 @@ const ZH: Record<string, string> = {
   'Slash commands': '斜杠命令',
   'No matching commands': '没有匹配的命令',
   'Compact the current session context': '压缩当前会话的上下文',
-  'AvMax is thinking': 'AvMax 正在思考',
+  'AiMax is thinking': 'AiMax 正在思考',
 
   // Activity
   Workflow: '工作流',
@@ -98,9 +98,9 @@ const ZH: Record<string, string> = {
   'Tool failed': '工具执行失败',
   'Generation stopped': '已停止生成',
   'Configuration updated': '配置已更新',
-  'AvMax Narrative Planning': '叙事规划',
-  'AvMax Novel Planning': '小说规划',
-  'AvMax Render Video': '渲染视频',
+  'AiMax Narrative Planning': '叙事规划',
+  'AiMax Novel Planning': '小说规划',
+  'AiMax Render Video': '渲染视频',
   'View Image': '查看图片',
   'Read Json': '读取 JSON',
   'Write Json': '写入 JSON',
@@ -292,18 +292,18 @@ const JA: Record<string, string> = {
   'What should we create?': '今日はどんな動画を作りますか？',
   'Pick a starting point, or describe your video below.': '出発点を選ぶか、下に動画の内容を書いてください。',
   'Idea to video': 'アイデアから動画へ',
-  'Start from one line. AvMax writes the story, script and storyboard.': '一行のアイデアから、AvMax がストーリー・脚本・絵コンテを作ります。',
+  'Start from one line. AiMax writes the story, script and storyboard.': '一行のアイデアから、AiMax がストーリー・脚本・絵コンテを作ります。',
   'Use the idea2video workflow. My idea: ': 'idea2video ワークフローを使います。アイデア：',
   'Script to video': '脚本から動画へ',
   'Bring a finished script and go straight to characters and shots.': '完成した脚本から、すぐにキャラクターとショットの設計へ進みます。',
   'Use the script2video workflow. Here is my script:\n': 'script2video ワークフローを使います。脚本はこちらです：\n',
   'Novel to video': '小説から動画へ',
-  'Upload a long text. AvMax extracts events and scenes to adapt.': '長編テキストをアップロードすると、AvMax が出来事とシーンを抽出して映像化します。',
+  'Upload a long text. AiMax extracts events and scenes to adapt.': '長編テキストをアップロードすると、AiMax が出来事とシーンを抽出して映像化します。',
   'Use the novel2video workflow with the novel I uploaded.': 'novel2video ワークフローで、アップロードした小説を映像化してください。',
 
   // Composer
   'Describe what you want to make': '作りたい動画を説明してください',
-  'Message AvMax': 'AvMax にメッセージを送る',
+  'Message AiMax': 'AiMax にメッセージを送る',
   'to send': '送信',
   'for a new line': '改行',
   'for commands': 'コマンド',
@@ -321,7 +321,7 @@ const JA: Record<string, string> = {
   'Slash commands': 'スラッシュコマンド',
   'No matching commands': '一致するコマンドがありません',
   'Compact the current session context': '現在のセッションのコンテキストを圧縮する',
-  'AvMax is thinking': 'AvMax が考えています',
+  'AiMax is thinking': 'AiMax が考えています',
 
   // Activity
   Workflow: 'ワークフロー',
@@ -334,9 +334,9 @@ const JA: Record<string, string> = {
   'Tool failed': 'ツールの実行に失敗しました',
   'Generation stopped': '生成を停止しました',
   'Configuration updated': '設定を更新しました',
-  'AvMax Narrative Planning': 'ストーリー企画',
-  'AvMax Novel Planning': '小説企画',
-  'AvMax Render Video': '動画レンダリング',
+  'AiMax Narrative Planning': 'ストーリー企画',
+  'AiMax Novel Planning': '小説企画',
+  'AiMax Render Video': '動画レンダリング',
   'View Image': '画像を表示',
   'Read Json': 'JSON を読み込み',
   'Write Json': 'JSON を書き込み',

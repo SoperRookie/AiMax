@@ -16,11 +16,11 @@ import {
 } from './server-lib.mjs';
 
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(process.env.AVMAX_WORKSPACE_ROOT || path.resolve(webRoot, '..'));
+const repoRoot = path.resolve(process.env.AIMAX_WORKSPACE_ROOT || path.resolve(webRoot, '..'));
 const isDev = process.argv.includes('--dev');
-const host = process.env.AVMAX_WEB_HOST || '127.0.0.1';
-const port = Number(process.env.AVMAX_WEB_PORT || 4173);
-const configuredUploadLimit = Number(process.env.AVMAX_WEB_UPLOAD_MAX_BYTES || 100 * 1024 * 1024);
+const host = process.env.AIMAX_WEB_HOST || '127.0.0.1';
+const port = Number(process.env.AIMAX_WEB_PORT || 4173);
+const configuredUploadLimit = Number(process.env.AIMAX_WEB_UPLOAD_MAX_BYTES || 100 * 1024 * 1024);
 const uploadMaxBytes = Number.isFinite(configuredUploadLimit) && configuredUploadLimit > 0
   ? configuredUploadLimit
   : 100 * 1024 * 1024;
@@ -108,9 +108,9 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/api/health' && request.method === 'GET') {
       return sendJson(response, 200, {ok: true, agentRunning: Boolean(agentProcess), activeSessionId});
     }
-    if (url.pathname === '/assets/avmax.png' && request.method === 'GET') {
+    if (url.pathname === '/assets/aimax.png' && request.method === 'GET') {
       response.writeHead(200, {'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=3600'});
-      createReadStream(process.env.AVMAX_LOGO_PATH || path.join(repoRoot, 'assets', 'avmax.png')).pipe(response);
+      createReadStream(process.env.AIMAX_LOGO_PATH || path.join(repoRoot, 'assets', 'aimax.png')).pipe(response);
       return;
     }
     if (vite) {
@@ -133,7 +133,7 @@ if (isDev) {
 }
 
 server.listen(port, host, () => {
-  console.log(`AvMax Web: http://${host}:${port}`);
+  console.log(`AiMax Web: http://${host}:${port}`);
 });
 
 process.on('SIGINT', shutdown);
@@ -149,7 +149,7 @@ async function startAgent({newSession, sessionId, projectName = ''}) {
       ? ['--session', sessionId]
       : [];
   activeSessionId = sessionId;
-  const agentEntry = process.env.AVMAX_AGENT_ENTRY || 'main_agent.py';
+  const agentEntry = process.env.AIMAX_AGENT_ENTRY || 'main_agent.py';
   const child = spawn(command, [...args, agentEntry, '--jsonl', '--stdin-repl', ...sessionArgs], {
     cwd: repoRoot,
     env: process.env,
@@ -244,12 +244,12 @@ function stopAgent(reason) {
 }
 
 function agentCommand() {
-  if (process.env.AVMAX_AGENT_COMMAND) {
-    return {command: process.env.AVMAX_AGENT_COMMAND, args: splitArgs(process.env.AVMAX_AGENT_ARGS || '')};
+  if (process.env.AIMAX_AGENT_COMMAND) {
+    return {command: process.env.AIMAX_AGENT_COMMAND, args: splitArgs(process.env.AIMAX_AGENT_ARGS || '')};
   }
-  const configuredPython = process.env.AVMAX_PYTHON_CMD;
+  const configuredPython = process.env.AIMAX_PYTHON_CMD;
   if (configuredPython) return {command: configuredPython, args: []};
-  const bundledUv = process.env.AVMAX_UV_CMD || path.join(process.env.HOME || '', '.local', 'bin', 'uv');
+  const bundledUv = process.env.AIMAX_UV_CMD || path.join(process.env.HOME || '', '.local', 'bin', 'uv');
   if (bundledUv && existsSync(bundledUv)) return {command: bundledUv, args: ['run', 'python']};
   const venvPython = path.join(repoRoot, '.venv', 'bin', 'python3');
   if (existsSync(venvPython)) return {command: venvPython, args: []};

@@ -22,7 +22,7 @@ class ToolRegistryTests(unittest.IsolatedAsyncioTestCase):
             record = await executor.execute(ToolCall(name="write_json", arguments={"path": "data/a.json", "data": {"x": 1}}), TurnControl())
             self.assertTrue(record.result.ok)
             self.assertEqual(json.loads((Path(tmp) / "data" / "a.json").read_text())["x"], 1)
-            self.assertTrue((Path(tmp) / ".avmax" / "logs" / "tool_calls.jsonl").exists())
+            self.assertTrue((Path(tmp) / ".aimax" / "logs" / "tool_calls.jsonl").exists())
 
     async def test_unknown_and_missing_argument_return_tool_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -63,7 +63,7 @@ class ToolRegistryTests(unittest.IsolatedAsyncioTestCase):
             items = [{"content": "实现 TUI", "status": "in_progress"}, {"content": "补测试"}]
             written = await executor.execute(ToolCall(name="todo_write", arguments={"items": items}), TurnControl())
             self.assertTrue(written.result.ok)
-            todo_path = Path(tmp) / ".avmax" / "todo.json"
+            todo_path = Path(tmp) / ".aimax" / "todo.json"
             self.assertTrue(todo_path.exists())
             payload = json.loads(todo_path.read_text())
             self.assertEqual(payload["items"][0]["content"], "实现 TUI")
@@ -72,7 +72,7 @@ class ToolRegistryTests(unittest.IsolatedAsyncioTestCase):
             read = await executor.execute(ToolCall(name="todo_read", arguments={}), TurnControl())
             self.assertTrue(read.result.ok)
             self.assertEqual(json.loads(read.result.content)["items"], payload["items"])
-            logs = (Path(tmp) / ".avmax" / "logs" / "tool_calls.jsonl").read_text()
+            logs = (Path(tmp) / ".aimax" / "logs" / "tool_calls.jsonl").read_text()
             self.assertIn('"tool": "todo_write"', logs)
 
     async def test_todo_write_rejects_invalid_payload(self):
@@ -90,7 +90,7 @@ class ToolRegistryTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_json_supports_virtual_session_json_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
-            record = index.create(session_id="20260630-125442-avmax", idea="surfing")
+            record = index.create(session_id="20260630-125442-aimax", idea="surfing")
             registry = build_builtin_registry(tmp, index)
             executor = ToolExecutor(registry, index)
             result = await executor.execute(
@@ -99,25 +99,25 @@ class ToolRegistryTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertTrue(result.result.ok)
             payload = json.loads(result.result.content)
-            self.assertEqual(payload["session"]["session_id"], "20260630-125442-avmax")
-            self.assertEqual(payload["source"], ".avmax/sessions.json")
+            self.assertEqual(payload["session"]["session_id"], "20260630-125442-aimax")
+            self.assertEqual(payload["source"], ".aimax/sessions.json")
             self.assertTrue(result.result.metadata["virtual_path"])
 
     async def test_read_file_supports_virtual_session_log_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             index = SessionIndex(tmp)
-            record = index.create(session_id="20260630-125442-avmax", idea="surfing")
+            record = index.create(session_id="20260630-125442-aimax", idea="surfing")
             index.append_turn_record(record["session_id"], {"turn_id": "turn-1", "status": "completed", "final_assistant_text": "done"})
             registry = build_builtin_registry(tmp, index)
             executor = ToolExecutor(registry, index)
             result = await executor.execute(
-                ToolCall(name="read_file", arguments={"path": ".avmax/logs/20260630-125442-avmax.log"}),
+                ToolCall(name="read_file", arguments={"path": ".aimax/logs/20260630-125442-aimax.log"}),
                 TurnControl(),
             )
             self.assertTrue(result.result.ok)
             payload = json.loads(result.result.content)
-            self.assertEqual(payload["session_id"], "20260630-125442-avmax")
-            self.assertEqual(payload["source"], ".avmax/logs/*.jsonl")
+            self.assertEqual(payload["session_id"], "20260630-125442-aimax")
+            self.assertEqual(payload["source"], ".aimax/logs/*.jsonl")
             self.assertEqual(payload["records"][0]["turn_id"], "turn-1")
             self.assertTrue(result.result.metadata["virtual_path"])
 

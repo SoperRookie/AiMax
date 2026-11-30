@@ -14,7 +14,7 @@ from tenacity import stop_after_attempt, wait_none
 from agents.best_image_selector import BestImageResponse, BestImageSelector
 from agent_runtime.session_index import SessionIndex
 from agent_runtime.tools import ToolRuntimeContext
-from agent_runtime.avmax_adapters import AvMaxAdapters
+from agent_runtime.aimax_adapters import AiMaxAdapters
 from interfaces import Camera, ImageOutput, ShotDescription
 from pipelines.idea2video_pipeline import Idea2VideoPipeline
 from pipelines.script2video_pipeline import Script2VideoPipeline
@@ -299,9 +299,9 @@ class ImageSelectionIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         (root / "script.json").write_text("[]", encoding="utf-8")
                     else:
                         (root / "script.txt").write_text("script", encoding="utf-8")
-                    adapter = AvMaxAdapters(workspace, index)
+                    adapter = AiMaxAdapters(workspace, index)
                     events = []
-                    runtime = ToolRuntimeContext("avmax_render_video", "avmax_render_video", progress_callback=events.append)
+                    runtime = ToolRuntimeContext("aimax_render_video", "aimax_render_video", progress_callback=events.append)
 
                     async def render(**kwargs):
                         kwargs["progress"]("image_selection_done", "selected", {"index": 1})
@@ -310,11 +310,11 @@ class ImageSelectionIntegrationTests(unittest.IsolatedAsyncioTestCase):
                         return str(output)
 
                     factory_name = "Idea2VideoPipeline" if workflow == "idea2video" else "Script2VideoPipeline"
-                    with patch("agent_runtime.avmax_adapters._build_chat_model", return_value=object()), \
-                         patch("agent_runtime.avmax_adapters._build_image_generator", return_value=object()), \
-                         patch("agent_runtime.avmax_adapters._build_video_generator", return_value=object()), \
-                         patch(f"agent_runtime.avmax_adapters.{factory_name}", return_value=AsyncMock(side_effect=render)) as factory:
-                        result = await adapter.avmax_render_video({}, runtime)
+                    with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                         patch("agent_runtime.aimax_adapters._build_image_generator", return_value=object()), \
+                         patch("agent_runtime.aimax_adapters._build_video_generator", return_value=object()), \
+                         patch(f"agent_runtime.aimax_adapters.{factory_name}", return_value=AsyncMock(side_effect=render)) as factory:
+                        result = await adapter.aimax_render_video({}, runtime)
                     if count == 0:
                         self.assertFalse(result.ok)
                         factory.assert_not_called()

@@ -143,7 +143,7 @@ export function humanize(value: string) {
   return value
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (letter) => letter.toUpperCase())
-    .replace(/\bAvmax\b/g, 'AvMax');
+    .replace(/\bAimax\b/g, 'AiMax');
 }
 
 function cleanError(value: string) {

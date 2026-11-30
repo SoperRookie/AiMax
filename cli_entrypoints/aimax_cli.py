@@ -1,4 +1,4 @@
-"""Entry point for the installed AvMax application."""
+"""Entry point for the installed AiMax application."""
 
 import argparse
 import os
@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent
-APP = ROOT / "avmax_package" / "app"
+APP = ROOT / "aimax_package" / "app"
 if not APP.is_dir():
     APP = ROOT.parent
 
@@ -32,12 +32,12 @@ def init_workspace(workspace: Path) -> None:
 def npm_command() -> str:
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     if not npm:
-        raise RuntimeError("Install Node.js and npm to use the AvMax TUI or Web UI.")
+        raise RuntimeError("Install Node.js and npm to use the AiMax TUI or Web UI.")
     return npm
 
 
 def client_path(workspace: Path, client: str) -> Path:
-    return workspace / ".avmax" / "clients" / version("avmax") / ("ui" if client == "tui" else "web")
+    return workspace / ".aimax" / "clients" / version("aimax") / ("ui" if client == "tui" else "web")
 
 
 def install_client(workspace: Path, client: str) -> None:
@@ -55,15 +55,15 @@ def install_client(workspace: Path, client: str) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="avmax")
-    parser.add_argument("--version", action="version", version=f"AvMax {version('avmax')}")
+    parser = argparse.ArgumentParser(prog="aimax")
+    parser.add_argument("--version", action="version", version=f"AiMax {version('aimax')}")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init", help="Create the workspace's provider configuration")
     setup = commands.add_parser("ui-install", help="Install the Node.js dependencies for a client")
     setup.add_argument("client", choices=("tui", "web"))
     commands.add_parser("agent", add_help=False, help="Run the Python agent")
-    mcp = commands.add_parser("mcp", help="Serve AvMax tools over local MCP stdio")
-    mcp.add_argument("--workspace", type=Path, default=None, help="AvMax workspace (defaults to AVMAX_WORKSPACE_ROOT or the current directory)")
+    mcp = commands.add_parser("mcp", help="Serve AiMax tools over local MCP stdio")
+    mcp.add_argument("--workspace", type=Path, default=None, help="AiMax workspace (defaults to AIMAX_WORKSPACE_ROOT or the current directory)")
     commands.add_parser("tui", add_help=False, help="Run the terminal UI")
     commands.add_parser("web", help="Serve the built Web UI")
     args, extra = parser.parse_known_args()
@@ -79,22 +79,22 @@ def main() -> int:
         elif args.command == "agent":
             return subprocess.call([sys.executable, str(APP / "main_agent.py"), *extra])
         elif args.command == "mcp":
-            workspace = args.workspace or Path(os.environ.get("AVMAX_WORKSPACE_ROOT", "."))
+            workspace = args.workspace or Path(os.environ.get("AIMAX_WORKSPACE_ROOT", "."))
             return subprocess.call([sys.executable, str(APP / "main_mcp.py")], cwd=workspace.resolve())
         else:
             destination = client_path(workspace, args.command)
             if args.command == "tui" and extra[:1] in (["-h"], ["--help"]):
-                print("Usage: avmax tui [new | resume [SESSION_ID] | --new-session | --session SESSION_ID]")
+                print("Usage: aimax tui [new | resume [SESSION_ID] | --new-session | --session SESSION_ID]")
                 return 0
             marker = destination / ("node_modules/tsx/package.json" if args.command == "tui" else "dist/index.html")
             if not marker.is_file():
-                raise RuntimeError(f"Run 'avmax ui-install {args.command}' in this workspace first.")
+                raise RuntimeError(f"Run 'aimax ui-install {args.command}' in this workspace first.")
             env = {
                 **os.environ,
-                "AVMAX_WORKSPACE_ROOT": str(workspace),
-                "AVMAX_AGENT_ENTRY": str(APP / "main_agent.py"),
-                "AVMAX_LOGO_PATH": str(APP / "assets" / "avmax.png"),
-                "AVMAX_PYTHON_CMD": sys.executable,
+                "AIMAX_WORKSPACE_ROOT": str(workspace),
+                "AIMAX_AGENT_ENTRY": str(APP / "main_agent.py"),
+                "AIMAX_LOGO_PATH": str(APP / "assets" / "aimax.png"),
+                "AIMAX_PYTHON_CMD": sys.executable,
             }
             command = [npm_command(), "run", "start"]
             if args.command == "tui":
@@ -109,7 +109,7 @@ def main() -> int:
     except subprocess.CalledProcessError as exc:
         return exc.returncode
     except (OSError, RuntimeError) as exc:
-        parser.exit(1, f"avmax: {exc}\n")
+        parser.exit(1, f"aimax: {exc}\n")
     except KeyboardInterrupt:
         return 130
     return 0

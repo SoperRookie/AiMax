@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目简介
 
-AvMax（PyPI 包名 `avmax`，v1.2.0）：一个智能体式视频生成框架。它把一个创意、一份剧本或一段小说文本，通过串联 LLM 规划智能体、图像生成（关键帧/角色肖像）、视频生成（逐镜头片段）和最终合成，变成成片。Python 3.12+，用 `uv` 管理；另有两个 Node.js 前端（终端界面和 Web 界面）驱动同一个 Python 智能体。
+AiMax（PyPI 包名 `aimax`，v1.2.0）：一个智能体式视频生成框架。它把一个创意、一份剧本或一段小说文本，通过串联 LLM 规划智能体、图像生成（关键帧/角色肖像）、视频生成（逐镜头片段）和最终合成，变成成片。Python 3.12+，用 `uv` 管理；另有两个 Node.js 前端（终端界面和 Web 界面）驱动同一个 Python 智能体。
 
 ## 本仓库的 Git 约定
 
@@ -38,19 +38,19 @@ uv run python main_mcp.py                 # MCP stdio 服务；需要额外依�
 ```bash
 npm --prefix ui ci
 npm --prefix ui test          # 用 tsx 运行各个 *.test.ts
-./avmax tui [new | resume [<session_id>]]
+./aimax tui [new | resume [<session_id>]]
 ```
 
 Web 界面（`web/`，Vite + React，Node 服务在 `server.mjs`）：
 
 ```bash
 cd web && npm install
-npm run dev        # http://127.0.0.1:4173（可用 AVMAX_WEB_HOST / AVMAX_WEB_PORT 修改）
+npm run dev        # http://127.0.0.1:4173（可用 AIMAX_WEB_HOST / AIMAX_WEB_PORT 修改）
 npm run build && npm run start
 npm test           # vitest
 ```
 
-仓库根目录的 `./avmax` 是面向源码检出的 bash 启动脚本（`tui`、`web`、`web start`），在 Windows 上需用 Git Bash 运行。安装后的 `avmax` 命令是另一个程序：`cli_entrypoints/avmax_cli.py`（`init`、`ui-install`、`agent`、`mcp`、`tui`、`web`）。
+仓库根目录的 `./aimax` 是面向源码检出的 bash 启动脚本（`tui`、`web`、`web start`），在 Windows 上需用 Git Bash 运行。安装后的 `aimax` 命令是另一个程序：`cli_entrypoints/aimax_cli.py`（`init`、`ui-install`、`agent`、`mcp`、`tui`、`web`）。
 
 发布是手动的：`.github/workflows/publish-pypi.yml`（workflow_dispatch，仅在 `main` 上运行）。
 
@@ -58,10 +58,10 @@ npm test           # vitest
 
 存在两套相互独立的配置体系，不要混用：
 
-- **智能体运行时**（智能体 REPL、终端界面、Web 界面、MCP）：`configs/agent.local.yaml`，由 `configs/agent.example.yaml` 复制而来，已被 git 忽略。包含 `llm`、`image`、`video`、`image_selection` 等段，小说规划还需要 `embedding`/`reranker`。每个值都可以被 `AVMAX_*` 环境变量覆盖，且环境变量优先（见 `agent_runtime/config.py`）。图像/视频的具体实现是根据 `base_url` 的域名（`openrouter.ai` 或 `yunwu.ai`）选择的；唯一的例外是本地 ComfyUI，要显式写 `provider: comfyui` 并用 `workflow` 指向一份 API 格式的工作流 JSON（占位符语法见 `tools/comfyui_client.py`）。
+- **智能体运行时**（智能体 REPL、终端界面、Web 界面、MCP）：`configs/agent.local.yaml`，由 `configs/agent.example.yaml` 复制而来，已被 git 忽略。包含 `llm`、`image`、`video`、`image_selection` 等段，小说规划还需要 `embedding`/`reranker`。每个值都可以被 `AIMAX_*` 环境变量覆盖，且环境变量优先（见 `agent_runtime/config.py`）。图像/视频的具体实现是根据 `base_url` 的域名（`openrouter.ai` 或 `yunwu.ai`）选择的；唯一的例外是本地 ComfyUI，要显式写 `provider: comfyui` 并用 `workflow` 指向一份 API 格式的工作流 JSON（占位符语法见 `tools/comfyui_client.py`）。
 - **直跑管线**（`main_idea2video.py`、`main_script2video.py`）：`configs/idea2video*.yaml` / `configs/script2video*.yaml`，其中 `image_generator`/`video_generator` 以 `class_path` + `init_args` 的形式给出，由 `tools/render_backend.py` 实例化，并可为每个服务配置限流。
 
-`run_shell` 是内置的智能体工具，只有设置了 `AVMAX_ENABLE_RUN_SHELL` 才会启用。
+`run_shell` 是内置的智能体工具，只有设置了 `AIMAX_ENABLE_RUN_SHELL` 才会启用。
 
 ## 架构
 
@@ -76,10 +76,10 @@ npm test           # vitest
 
 ### 智能体运行时
 
-`agent_runtime/loop.py` 中的 `build_runtime()` 负责组装：`SessionIndex` → `ToolRegistry`（`tools.py` 的内置工具 + AvMax 适配器）→ `ToolExecutor` → `PromptBuilder` → `OpenAICompatibleLLM` → `AgentLoop`。
+`agent_runtime/loop.py` 中的 `build_runtime()` 负责组装：`SessionIndex` → `ToolRegistry`（`tools.py` 的内置工具 + AiMax 适配器）→ `ToolExecutor` → `PromptBuilder` → `OpenAICompatibleLLM` → `AgentLoop`。
 
 - `AgentLoop.stream_events()` 是一个异步生成器，也是一轮对话的唯一事实来源：它调用 LLM，执行其请求的工具调用（最多 `MAX_TOOL_PASSES` 轮），把结果回传，并产出带类型的事件（`turn`、`status`、`token`、`tool_start`、`tool_progress`、`tool_result`、`terminal`、`done`、`session`、`error`、`prompt_trace`）。
-- `agent_runtime/avmax_adapters.py` 把管线以三个工具的形式暴露给 LLM：`avmax_narrative_planning`、`avmax_novel_planning`、`avmax_render_video`。规划只产出文本产物；渲染是单独的、需要用户明确要求的步骤。
+- `agent_runtime/aimax_adapters.py` 把管线以三个工具的形式暴露给 LLM：`aimax_narrative_planning`、`aimax_novel_planning`、`aimax_render_video`。规划只产出文本产物；渲染是单独的、需要用户明确要求的步骤。
 - `prompts/agent.md` 和 `prompts/workflow.md` 构成系统提示词。`workflow.md` 写明了各工作流的 DAG 和行为约束（用户必须先明确选择 `idea2video` / `script2video` / `novel2video`，才能调用规划工具；只有用户要求时才渲染）。要改变智能体的行为，通常是改这两个文件，而不是改代码。
 - `ContextCompactor` 在 token 压力大或用户输入 `/compact` 时对历史做摘要压缩。
 - `ToolResult.model_content` 用来把图像内容块带到下一次 LLM 调用（`view_image` 使用），并且被有意排除在 `as_dict()` 之外，因此图像字节不会进入日志或会话历史。
@@ -89,15 +89,15 @@ npm test           # vitest
 运行时把当前工作目录当作工作区：
 
 - `.working_dir/<session_id>/{idea2video,script2video,novel2video}/` —— 产物的权威位置。所有工作流输出都必须放在当前会话目录下，绝不能直接放在 `.working_dir/<workflow>/` 下。
-- `.avmax/sessions.json` —— 仅作会话索引（当前会话、阶段、过期标记、压缩摘要）；`.avmax/memory.md` —— 用户偏好。
+- `.aimax/sessions.json` —— 仅作会话索引（当前会话、阶段、过期标记、压缩摘要）；`.aimax/memory.md` —— 用户偏好。
 - `SessionIndex.artifact_checklist()` 根据磁盘上的文件判断就绪状态；修改某个产物会把它的下游产物标记为过期。
 
 ### 前端与 MCP
 
-两个前端都不包含工作流逻辑。它们都以子进程方式启动 `main_agent.py --jsonl --stdin-repl`，把用户输入写入其 stdin，并渲染 stdout 输出的 JSONL 事件流。因此，管线代码往 stdout 打印的任何内容都会破坏这个协议——适配器会重定向管线输出（`_suppress_pipeline_output`），改用进度回调上报。`AVMAX_AGENT_COMMAND`、`AVMAX_PYTHON_CMD`、`AVMAX_UV_CMD`、`AVMAX_AGENT_ENTRY` 和 `AVMAX_WORKSPACE_ROOT` 控制子进程的启动方式。
+两个前端都不包含工作流逻辑。它们都以子进程方式启动 `main_agent.py --jsonl --stdin-repl`，把用户输入写入其 stdin，并渲染 stdout 输出的 JSONL 事件流。因此，管线代码往 stdout 打印的任何内容都会破坏这个协议——适配器会重定向管线输出（`_suppress_pipeline_output`），改用进度回调上报。`AIMAX_AGENT_COMMAND`、`AIMAX_PYTHON_CMD`、`AIMAX_UV_CMD`、`AIMAX_AGENT_ENTRY` 和 `AIMAX_WORKSPACE_ROOT` 控制子进程的启动方式。
 
-`main_mcp.py` 通过 stdio 提供 `avmax_plan`、`avmax_render`、`avmax_status`、`avmax_agent`（见 `agent_runtime/mcp_server.py`）。实际工作在一个分离的工作进程中运行（`main_mcp.py --worker <job_id>`，见 `agent_runtime/mcp_jobs.py`），客户端断开后仍会继续；每个工作区同一时间只能有一个任务。`integrations/avmax/` 存放 Codex / Claude Code 的插件清单。
+`main_mcp.py` 通过 stdio 提供 `aimax_plan`、`aimax_render`、`aimax_status`、`aimax_agent`（见 `agent_runtime/mcp_server.py`）。实际工作在一个分离的工作进程中运行（`main_mcp.py --worker <job_id>`，见 `agent_runtime/mcp_jobs.py`），客户端断开后仍会继续；每个工作区同一时间只能有一个任务。`integrations/aimax/` 存放 Codex / Claude Code 的插件清单。
 
 ### 打包
 
-仓库采用扁平布局（顶层的 `agents`、`tools`、`utils` 等直接被 import），但 wheel 会通过 `pyproject.toml` 中 hatch 的 `sources` 把这些目录重映射到 `avmax_package/app/` 下，`avmax_cli.py` 也是按这个路径定位应用（找不到时回退到源码检出目录）。新增顶层包或运行时需要的文件（提示词、配置模板、资源文件）时，要同时加到 wheel 和 sdist 的 `only-include` / `sources` / `force-include` 表里，否则在源码目录下能跑，安装后的包里却会缺失。`tests/test_hygiene_guards.py` 会检查 pyproject 的一致性。
+仓库采用扁平布局（顶层的 `agents`、`tools`、`utils` 等直接被 import），但 wheel 会通过 `pyproject.toml` 中 hatch 的 `sources` 把这些目录重映射到 `aimax_package/app/` 下，`aimax_cli.py` 也是按这个路径定位应用（找不到时回退到源码检出目录）。新增顶层包或运行时需要的文件（提示词、配置模板、资源文件）时，要同时加到 wheel 和 sdist 的 `only-include` / `sources` / `force-include` 表里，否则在源码目录下能跑，安装后的包里却会缺失。`tests/test_hygiene_guards.py` 会检查 pyproject 的一致性。

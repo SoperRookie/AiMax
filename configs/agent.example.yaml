@@ -1,12 +1,12 @@
-# AvMax 智能体运行时的本地配置模板。
+# AiMax 智能体运行时的本地配置模板。
 #
 # 用法：把本文件复制为 configs/agent.local.yaml 再填写（该文件已被 git 忽略）。
 # 适用范围：智能体 REPL、终端界面、Web 界面、MCP 服务。
 #   直接运行 main_idea2video.py / main_script2video.py 用的是 idea2video*.yaml /
 #   script2video*.yaml，那是另一套配置，不要混用。
 #
-# 不要把真实密钥提交到仓库。每一项都可以用 AVMAX_* 环境变量覆盖，且环境变量优先，
-# 例如 AVMAX_LLM_API_KEY；多人共用或 CI 环境建议只用环境变量。
+# 不要把真实密钥提交到仓库。每一项都可以用 AIMAX_* 环境变量覆盖，且环境变量优先，
+# 例如 AIMAX_LLM_API_KEY；多人共用或 CI 环境建议只用环境变量。
 
 # 对话与规划用的大模型：负责对话、选择工具、写故事/剧本/分镜。
 # 模型必须支持工具调用；image_selection.num_candidates 大于 1 时还必须支持看图。
@@ -26,7 +26,7 @@ image:
 # 用本地 ComfyUI 生成图像时，把上面的 image 段换成下面这样（video 段同理）。
 # 本地地址没有可识别的域名，所以必须写 provider: comfyui。
 # workflow 是在 ComfyUI 里用“导出 (API)”得到的 JSON，相对路径以工作区根目录为准。
-# JSON 里用 {{占位符}} 标出由 AvMax 填入的值：
+# JSON 里用 {{占位符}} 标出由 AiMax 填入的值：
 #   {{prompt}} {{negative_prompt}} {{seed}} {{width}} {{height}}
 #   {{image_1}} {{image_2}} ...   参考图，填在 LoadImage 节点的 image 上；
 #                                 图像：角色肖像等参考图；视频：image_1 首帧、image_2 尾帧

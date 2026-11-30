@@ -83,6 +83,19 @@ def _scoped_progress(progress, **scope):
     return emit
 
 
+def _planning_llm_timeout_seconds(default: int) -> float:
+    """Per-attempt timeout for storyboard LLM calls.
+
+    The defaults suit hosted models. A local model answers the concurrent
+    per-shot requests one at a time, so later ones need far longer; raise
+    AIMAX_PLANNING_LLM_TIMEOUT_SECONDS for those setups.
+    """
+    try:
+        return max(1.0, float(os.environ.get("AIMAX_PLANNING_LLM_TIMEOUT_SECONDS", default)))
+    except ValueError:
+        return float(default)
+
+
 class Script2VideoPipeline:
 
     def __init__(
@@ -898,7 +911,7 @@ class Script2VideoPipeline:
                 script=script,
                 characters=characters,
                 user_requirement=user_requirement,
-                retry_timeout=150,
+                retry_timeout=_planning_llm_timeout_seconds(150),
             )
             storyboard = _normalize_model_list(storyboard, ShotBriefDescription, "storyboard")
             with open(storyboard_path, 'w', encoding='utf-8') as f:
@@ -944,7 +957,7 @@ class Script2VideoPipeline:
             shot_description = await self.storyboard_artist.decompose_visual_description(
                 shot_brief_desc=shot_brief_description,
                 characters=characters,
-                retry_timeout=120,
+                retry_timeout=_planning_llm_timeout_seconds(120),
             )
             shot_description = _normalize_model_list([shot_description], ShotDescription, "shot_description")[0]
             with open(shot_description_path, 'w', encoding='utf-8') as f:

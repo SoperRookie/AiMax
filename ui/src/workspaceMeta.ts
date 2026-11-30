@@ -7,10 +7,10 @@ export type WorkspaceMeta = {
 };
 
 export function compactTargetFromEnv(env: Record<string, string | undefined>): number {
-  const contextWindow = parsePositiveInt(env.AVMAX_CONTEXT_WINDOW_TOKENS, 200000);
-  const ratio = parsePositiveFloat(env.AVMAX_AUTO_COMPACT_RATIO, 0.9);
-  const threshold = parsePositiveInt(env.AVMAX_AUTO_COMPACT_TOKEN_THRESHOLD, Math.round(contextWindow * Math.min(1, Math.max(0, ratio))));
-  const buffer = parsePositiveInt(env.AVMAX_AUTO_COMPACT_BUFFER_TOKENS, 20000);
+  const contextWindow = parsePositiveInt(env.AIMAX_CONTEXT_WINDOW_TOKENS, 200000);
+  const ratio = parsePositiveFloat(env.AIMAX_AUTO_COMPACT_RATIO, 0.9);
+  const threshold = parsePositiveInt(env.AIMAX_AUTO_COMPACT_TOKEN_THRESHOLD, Math.round(contextWindow * Math.min(1, Math.max(0, ratio))));
+  const buffer = parsePositiveInt(env.AIMAX_AUTO_COMPACT_BUFFER_TOKENS, 20000);
   return Math.max(0, threshold - buffer);
 }
 

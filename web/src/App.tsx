@@ -462,7 +462,7 @@ export default function App() {
                 }
               }}
               placeholder={t('Describe what you want to make')}
-              aria-label={t('Message AvMax')}
+              aria-label={t('Message AiMax')}
               disabled={chat.busy}
               rows={1}
             />
@@ -580,8 +580,8 @@ function Sidebar({open, mobileOpen, sessions, selectedSessionId, activeView, the
       {mobileOpen && <button className="sidebar-scrim" onClick={onMobileClose} aria-label={t('Close navigation')} />}
       <aside className={`sidebar ${open ? 'is-open' : 'is-collapsed'} ${mobileOpen ? 'is-mobile-open' : ''}`}>
         <div className="sidebar-brand">
-          <img className="brand-mark" src={theme === 'dark' ? '/avmax-light.svg' : '/avmax-dark.svg'} alt="" />
-          <strong>AvMax</strong>
+          <img className="brand-mark" src={theme === 'dark' ? '/aimax-light.svg' : '/aimax-dark.svg'} alt="" />
+          <strong>AiMax</strong>
           <button className="icon-button sidebar-collapse desktop-only" onClick={onToggle} aria-label={t('Collapse navigation')}>
             <PanelLeftClose size={17} />
           </button>
@@ -630,7 +630,7 @@ const STARTERS = [
     key: 'idea2video',
     icon: Lightbulb,
     title: 'Idea to video',
-    detail: 'Start from one line. AvMax writes the story, script and storyboard.',
+    detail: 'Start from one line. AiMax writes the story, script and storyboard.',
     prompt: 'Use the idea2video workflow. My idea: ',
   },
   {
@@ -644,7 +644,7 @@ const STARTERS = [
     key: 'novel2video',
     icon: BookOpen,
     title: 'Novel to video',
-    detail: 'Upload a long text. AvMax extracts events and scenes to adapt.',
+    detail: 'Upload a long text. AiMax extracts events and scenes to adapt.',
     prompt: 'Use the novel2video workflow with the novel I uploaded.',
   },
 ] as const;
@@ -652,7 +652,7 @@ const STARTERS = [
 function EmptyState({theme, onPick}: {theme: Theme; onPick: (prompt: string) => void}) {
   return (
     <section className="empty-state">
-      <img className="empty-state-logo" src={theme === 'dark' ? '/avmax-light.svg' : '/avmax-dark.svg'} alt="AvMax" />
+      <img className="empty-state-logo" src={theme === 'dark' ? '/aimax-light.svg' : '/aimax-dark.svg'} alt="AiMax" />
       <h1>{t('What should we create?')}</h1>
       <p>{t('Pick a starting point, or describe your video below.')}</p>
       <div className="starter-grid">
@@ -747,7 +747,7 @@ function ThinkingRow({messages}: {messages: Message[]}) {
   return (
     <div className="thinking-row">
       <span className="thinking-mark"><i /><i /><i /></span>
-      <span>{running ? tl(`${humanize(running.tool || 'AvMax')} · ${running.text}`) : t('AvMax is thinking')}</span>
+      <span>{running ? tl(`${humanize(running.tool || 'AiMax')} · ${running.text}`) : t('AiMax is thinking')}</span>
     </div>
   );
 }

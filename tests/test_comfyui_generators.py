@@ -8,7 +8,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from agent_runtime import config as agent_config
-from agent_runtime.avmax_adapters import _build_image_generator, _build_video_generator
+from agent_runtime.aimax_adapters import _build_image_generator, _build_video_generator
 from tools.comfyui_client import (
     ComfyUIClient,
     ComfyUIError,
