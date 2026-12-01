@@ -28,6 +28,7 @@ configs/*.local.yaml
 
 # Internal planning and local instructions
 AGENTS.md
+CLAUDE.md
 project_plan/
 project_working/
 user_idea/
