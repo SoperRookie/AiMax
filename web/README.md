@@ -41,7 +41,11 @@ Creating a project asks for a name and one of the three modes, and offers the ge
 
 ## Stage details
 
-Each step of the bar opens a panel listing what the step consists of and how far each part has got (for example keyframes 3 / 12), plus the running record of the current task for that step. The design step covers characters, the environment design and the dialogue plan. Left alone, the panel follows whichever step is running.
+Each step of the bar opens a panel listing what the step consists of and how far each part has got (for example keyframes 3 / 12), plus the running record of the current task for that step. The design step covers characters, the environment design and the dialogue plan. The storyboard step shows the shot list: one table per scene with each shot's size and camera move, what is on screen, and its dialogue or sound. Left alone, the panel follows whichever step is running.
+
+## Artifacts, preview and export
+
+The artifacts page sorts a project's images and videos into the final video, characters, and each scene's shots (keyframes and clip). Working files the pipeline leaves behind, such as candidate frames and transition clips, are hidden until asked for. Once a project has a final video, the flow bar offers to play it, the video step shows it in place, and every file has a download link. **Export** downloads the project as a ZIP archive: everything, only the visuals, or only the documents.
 
 ## Background work and the task list
 

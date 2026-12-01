@@ -38,6 +38,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {deleteSession, getAgentConfig, getAgentStatus, getArtifacts, getGenerationSettings, getHistory, getSessions, getTurn, saveAgentConfig, saveGenerationSettings, sendMessage, startAgent, stopAgent, subscribeToEvents, uploadWorkspaceFile} from './api';
 import {ArtifactsView, StoryboardPanel} from './ArtifactViews';
+import {MediaPreviewDialog} from './VisualLibraryView';
+import {finalVideo} from './visualLibrary';
 import {applyAgentEvent, appendLocalUser, composeAgentPrompt, createChatState, humanize} from './events';
 import {CONTINUE_PROMPT, DEFAULT_GENERATION_SETTINGS, RENDER_PROMPT, MODES, flowSteps, nextAction, progressEntry, type FlowStepKey, type GenerationSettings, type ProgressEntry} from './flow';
 import {FlowStepper, GenerationOptions, GenerationSettingsDialog, ModePicker, StageDetail} from './FlowViews';
@@ -73,6 +75,7 @@ export default function App() {
   // What the tools of the task on screen have reported so far, and which step's details are open.
   const [progressLog, setProgressLog] = useState<ProgressEntry[]>([]);
   const [openStep, setOpenStep] = useState<FlowStepKey | null | 'auto'>('auto');
+  const [filmOpen, setFilmOpen] = useState(false);
   const selectedRef = useRef('');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -288,6 +291,7 @@ export default function App() {
   const runningStep = chat.busy && progressLog.length > 0 ? progressLog[progressLog.length - 1].step : null;
   // Left on automatic, the details follow whichever step is running.
   const shownStep = openStep === 'auto' ? runningStep : openStep;
+  const film = useMemo(() => finalVideo(artifacts), [artifacts]);
 
   function openGenerationDialog() {
     setGenerationDraft(generation);
@@ -557,6 +561,7 @@ export default function App() {
             onToggleStep={(step) => setOpenStep(shownStep === step ? null : step)}
             action={chat.busy ? null : nextAction(steps, generation.mode, chat.messages.length > 0)}
             onAction={fillDraft}
+            onWatch={film && !chat.busy ? () => setFilmOpen(true) : undefined}
             onOpenSettings={selectedSessionId ? openGenerationDialog : openNewProjectDialog}
           />
         )}
@@ -565,6 +570,7 @@ export default function App() {
           <StageDetail
             step={steps.find((step) => step.key === shownStep) ?? steps[0]}
             artifactPaths={artifacts.map((artifact) => artifact.path)}
+            artifacts={artifacts}
             log={progressLog}
             running={runningStep === shownStep}
             onOpenArtifacts={() => setWorkspaceView('artifacts')}
@@ -695,6 +701,7 @@ export default function App() {
         </div>}
       </main>
 
+      {filmOpen && film && <MediaPreviewDialog artifact={film} onClose={() => setFilmOpen(false)} />}
       <StoryboardPanel
         open={storyboardPanelOpen && workspaceView === 'workspace'}
         artifacts={artifacts}

@@ -76,16 +76,16 @@ video:
   base_url: <YOUR_VIDEO_BASE_URL>
   api_key: ''                     # 留空时回退使用 llm.api_key
 
-# 可选。只有使用 novel2video（小说转视频）规划时才需要。
-# 向量模型：把小说切块后做向量检索。
+# 可选。novel2video（小说转视频）规划时用来把小说切块后做向量检索。
+# 不配置或者服务连不上时，改用内置的字词匹配检索，不需要任何服务。
 embedding:
   model_provider: openai
   model: <YOUR_EMBEDDING_MODEL>           # 例如 BAAI/bge-m3；Ollama 填 bge-m3
   base_url: <YOUR_EMBEDDING_BASE_URL>
   api_key: ''
 
-# 可选。只有使用 novel2video（小说转视频）规划时才需要。
-# 重排序模型：对检索结果重新排序。接口需提供 SiliconFlow 风格的 POST {base_url}/rerank，
+# 可选。novel2video（小说转视频）规划时对检索结果重新排序；不配置就直接采用检索的顺序。
+# 重排序模型：接口需提供 SiliconFlow 风格的 POST {base_url}/rerank，
 # 官方 Ollama 没有这个接口。
 reranker:
   model: <YOUR_RERANKER_MODEL>            # 例如 BAAI/bge-reranker-v2-m3

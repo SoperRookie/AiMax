@@ -1,27 +1,34 @@
-import {useEffect} from 'react';
-import {ArrowRight, BookOpen, Check, ChevronDown, CircleDashed, Lightbulb, LoaderCircle, ScrollText, SlidersHorizontal} from 'lucide-react';
+import {useEffect, useMemo, useState} from 'react';
+import {ArrowRight, BookOpen, Check, ChevronDown, CircleDashed, Lightbulb, LoaderCircle, Play, ScrollText, SlidersHorizontal} from 'lucide-react';
 import {
   DURATION_PRESETS,
   MAX_DURATION_SECONDS,
   MODES,
   SECONDS_PER_SHOT,
   durationSummary,
+  shotScenes,
   stageItems,
   type FlowStep,
   type FlowStepKey,
   type GenerationSettings,
   type ProgressEntry,
+  type ShotScene,
   type Mode,
 } from './flow';
+import {getJsonArtifact} from './api';
 import {t, tl} from './i18n';
+import type {Artifact} from './types';
+import {FinalVideoCard} from './VisualLibraryView';
+import {finalVideo} from './visualLibrary';
 
 const MODE_ICONS: Record<Mode, typeof Lightbulb> = {idea2video: Lightbulb, script2video: ScrollText, novel2video: BookOpen};
 
-export function FlowStepper({steps, openStep, runningStep, action, onToggleStep, onAction, onOpenSettings}: {
+export function FlowStepper({steps, openStep, runningStep, action, onWatch, onToggleStep, onAction, onOpenSettings}: {
   steps: FlowStep[];
   openStep: FlowStepKey | null;
   runningStep: FlowStepKey | null;
   action: {label: string; prompt: string} | null;
+  onWatch?: () => void;
   onToggleStep: (step: FlowStepKey) => void;
   onAction: (prompt: string) => void;
   onOpenSettings: () => void;
@@ -52,15 +59,70 @@ export function FlowStepper({steps, openStep, runningStep, action, onToggleStep,
         <button className="flow-action" onClick={onOpenSettings}>{t('Choose mode')}<ArrowRight size={14} /></button>
       ) : action ? (
         <button className="flow-action" onClick={() => onAction(t(action.prompt))}>{t(action.label)}<ArrowRight size={14} /></button>
+      ) : onWatch ? (
+        <button className="flow-action" onClick={onWatch}><Play size={14} />{t('Watch the final video')}</button>
       ) : null}
     </nav>
   );
 }
 
 /** What one step is made of, how far each part has got, and the running record of the work on it. */
-export function StageDetail({step, artifactPaths, log, running, onOpenArtifacts}: {
+/** The storyboard as a director's shot list: per scene, shot size and camera, picture, dialogue and sound. */
+export function ShotList({artifacts}: {artifacts: Artifact[]}) {
+  const storyboards = useMemo(() => artifacts.filter((artifact) => /(^|\/)storyboard\.json$/.test(artifact.path)), [artifacts]);
+  // Reload only when a storyboard or its environment design changes, not on every artifact refresh.
+  const stamp = storyboards.map((artifact) => `${artifact.path}@${artifact.updatedAt}`).join('|')
+    + artifacts.filter((artifact) => /(^|\/)environment_design\.json$/.test(artifact.path)).map((artifact) => `${artifact.path}@${artifact.updatedAt}`).join('|');
+  const [scenes, setScenes] = useState<ShotScene[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all(storyboards.map(async (artifact) => {
+      const folder = artifact.path.replace(/storyboard\.json$/, '');
+      const design = artifacts.find((candidate) => candidate.path === `${folder}environment_design.json`);
+      const [storyboard, environment] = await Promise.all([
+        getJsonArtifact(artifact).catch(() => null),
+        design ? getJsonArtifact(design).catch(() => null) : null,
+      ]);
+      return {path: artifact.path, storyboard, environment};
+    })).then((sources) => {
+      if (!cancelled) setScenes(shotScenes(sources));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [stamp]);
+  if (scenes.length === 0) return null;
+  return (
+    <div className="shot-list" aria-label={t('Shot list')}>
+      {scenes.map((scene) => (
+        <table key={scene.path}>
+          <caption>
+            {scene.scene === null ? t('Scene') : t('Scene {n}', {n: scene.scene})}
+            {scene.title && `${t(': ')}${scene.title}`}
+          </caption>
+          <thead>
+            <tr><th>#</th><th>{t('Shot / camera')}</th><th>{t('Picture')}</th><th>{t('Dialogue / sound')}</th></tr>
+          </thead>
+          <tbody>
+            {scene.rows.map((row) => (
+              <tr key={row.number}>
+                <td>{row.number}</td>
+                <td>{row.shotType || '—'}</td>
+                <td>{row.summary || '—'}</td>
+                <td>{row.sound || '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ))}
+    </div>
+  );
+}
+
+export function StageDetail({step, artifactPaths, artifacts, log, running, onOpenArtifacts}: {
   step: FlowStep;
   artifactPaths: string[];
+  artifacts: Artifact[];
   log: ProgressEntry[];
   running: boolean;
   onOpenArtifacts: () => void;
@@ -68,6 +130,7 @@ export function StageDetail({step, artifactPaths, log, running, onOpenArtifacts}
   const items = stageItems(step.key, artifactPaths);
   const entries = log.filter((entry) => entry.step === step.key);
   const latest = entries[entries.length - 1];
+  const film = step.key === 'video' ? finalVideo(artifacts) : undefined;
   return (
     <section className="stage-detail" aria-label={t(step.label)}>
       <header>
@@ -90,6 +153,8 @@ export function StageDetail({step, artifactPaths, log, running, onOpenArtifacts}
       ) : (
         <p className="stage-empty">{step.key === 'project' ? t('The project exists.') : t('Set in the generation settings.')}</p>
       )}
+      {step.key === 'storyboard' && <ShotList artifacts={artifacts} />}
+      {step.key === 'video' && film && <FinalVideoCard artifact={film} compact />}
       {running && latest && <p className="stage-now"><LoaderCircle size={13} className="spin" />{tl(latest.message)}</p>}
       {entries.length > 0 && (
         <ol className="stage-log" aria-label={t('Activity')}>

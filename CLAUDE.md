@@ -55,7 +55,7 @@ npm test           # vitest
 
 存在两套相互独立的配置体系，不要混用：
 
-- **智能体运行时**（智能体 REPL、终端界面、Web 界面、MCP）：`configs/agent.local.yaml`，由 `configs/agent.example.yaml` 复制而来，已被 git 忽略。包含 `llm`、`image`、`video`、`image_selection` 等段，小说规划还需要 `embedding`/`reranker`。每个值都可以被 `AIMAX_*` 环境变量覆盖，且环境变量优先（见 `agent_runtime/config.py`）。图像/视频的具体实现是根据 `base_url` 的域名（`openrouter.ai` 或 `yunwu.ai`）选择的；唯一的例外是本地 ComfyUI，要显式写 `provider: comfyui` 并用 `workflow` 指向一份 API 格式的工作流 JSON（占位符语法见 `tools/comfyui_client.py`）。
+- **智能体运行时**（智能体 REPL、终端界面、Web 界面、MCP）：`configs/agent.local.yaml`，由 `configs/agent.example.yaml` 复制而来，已被 git 忽略。包含 `llm`、`image`、`video`、`image_selection` 等段；小说规划可选配 `embedding`/`reranker`，不配或连不上时用进程内的检索兜底（`agent_runtime/local_retrieval.py`）。每个值都可以被 `AIMAX_*` 环境变量覆盖，且环境变量优先（见 `agent_runtime/config.py`）。图像/视频的具体实现是根据 `base_url` 的域名（`openrouter.ai` 或 `yunwu.ai`）选择的；唯一的例外是本地 ComfyUI，要显式写 `provider: comfyui` 并用 `workflow` 指向一份 API 格式的工作流 JSON（占位符语法见 `tools/comfyui_client.py`）。
 - **直跑管线**（`main_idea2video.py`、`main_script2video.py`）：`configs/idea2video*.yaml` / `configs/script2video*.yaml`，其中 `image_generator`/`video_generator` 以 `class_path` + `init_args` 的形式给出，由 `tools/render_backend.py` 实例化，并可为每个服务配置限流。
 
 `run_shell` 是内置的智能体工具，只有设置了 `AIMAX_ENABLE_RUN_SHELL` 才会启用。
@@ -93,7 +93,9 @@ npm test           # vitest
 
 两个前端都不包含工作流逻辑。它们都以子进程方式启动 `main_agent.py --jsonl --stdin-repl`，把用户输入写入其 stdin，并渲染 stdout 输出的 JSONL 事件流。因此，管线代码往 stdout 打印的任何内容都会破坏这个协议——适配器会重定向管线输出（`_suppress_pipeline_output`），改用进度回调上报。`AIMAX_AGENT_COMMAND`、`AIMAX_PYTHON_CMD`、`AIMAX_UV_CMD`、`AIMAX_AGENT_ENTRY` 和 `AIMAX_WORKSPACE_ROOT` 控制子进程的启动方式。
 
-Web 界面在对话之上加了一条流程引导（`web/src/flow.ts`）：创建项目 → 选择模式 → 对话创作 → 角色设计 → 分镜规划 → 视频生成。各步的状态只根据磁盘上的产物判断，“下一步”按钮只是把一句话填进输入框，仍由用户发送、由智能体执行。点开某一步可以看到它由哪些部分组成、各完成了多少，以及当前任务在这一步的运行记录。“设计”一步包括角色、环境设计（`environment_design.json`：场景、时间天气、光线、色调、氛围、道具、环境音，由 `agents/environment_designer.py` 生成，分镜按它来画）和台词表（`dialogue.json`，由 `utils/dialogue.py` 从各镜头的音频描述里整理出来）。新建项目时选的模式和生成设置（视频时长、图像增强、语音合成）存在 `.working_dir/<session_id>/.generation_settings.json`，由适配器读取（`agent_runtime/generation_settings.py`）：时长在规划时变成镜头数要求、在渲染时变成每个镜头的帧数，图像增强是 `tools/image_enhancer.py` 的二次细化，语音合成是 `utils/voiceover.py`（目前只有 Windows 自带语音）。因此这些设置对终端界面和 MCP 发起的规划、渲染同样生效。
+Web 界面在对话之上加了一条流程引导（`web/src/flow.ts`）：创建项目 → 选择模式 → 对话创作 → 角色设计 → 分镜规划 → 视频生成。各步的状态只根据磁盘上的产物判断，“下一步”按钮只是把一句话填进输入框，仍由用户发送、由智能体执行。点开某一步可以看到它由哪些部分组成、各完成了多少，以及当前任务在这一步的运行记录。“设计”一步包括角色、环境设计（`environment_design.json`：场景、时间天气、光线、色调、氛围、道具、环境音，由 `agents/environment_designer.py` 生成，分镜按它来画）和台词表（`dialogue.json`，由 `utils/dialogue.py` 从各镜头的音频描述里整理出来）。“分镜规划”一步以镜头表的形式展示分镜：每个场景一张表，列出每个镜头的景别/运镜、画面、台词/音效。这三列是 `storyboard.json` 里每个镜头的 `shot_type`、`summary`、`sound`，和给图像、视频模型用的长描述 `visual_desc` 并存；管线同时把它写成 `shot_list.md`（`utils/shot_list.py`）。新建项目时选的模式和生成设置（视频时长、图像增强、语音合成）存在 `.working_dir/<session_id>/.generation_settings.json`，由适配器读取（`agent_runtime/generation_settings.py`）：时长在规划时变成镜头数要求、在渲染时变成每个镜头的帧数，图像增强是 `tools/image_enhancer.py` 的二次细化，语音合成是 `utils/voiceover.py`（目前只有 Windows 自带语音）。因此这些设置对终端界面和 MCP 发起的规划、渲染同样生效。
+
+产物页把图片和视频按“成片 / 角色 / 场景-镜头”归类（`web/src/visualLibrary.ts`），管线留下的候选画面、过渡片段等中间素材默认收起。成片可以在流程条、“视频生成”一步和产物页直接预览和下载；整个项目可以导出成 ZIP（`/api/export?session=&scope=all|visuals|documents`，`web/zip.mjs` 逐个文件流式写出、不压缩）。
 
 Web 服务为每个项目各起一个智能体进程（`web/agents.mjs`），切换项目时原项目在后台继续运行。每个进程用环境变量 `AIMAX_PIN_SESSION` 钉在自己的会话上（`session_index.pin_process_session`），不受共享的 `active_session_id` 影响；多个智能体共用一个工作区时必须这样做。发给项目的一条消息是一个任务，同时运行的任务数受 `AIMAX_WEB_MAX_RUNNING`（默认 2）限制，超出的排队。服务端缓存每个进行中任务的事件，页面刷新或晚打开时据此恢复进度；被中途停掉的任务记在 `.aimax/logs/interrupted_turns.jsonl`，因为智能体自己的历史只在一轮结束时才写。
 

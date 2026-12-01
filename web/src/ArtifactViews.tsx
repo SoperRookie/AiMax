@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useState} from 'react';
-import {ChevronDown, ChevronUp, FileJson, Film, Files, Image as ImageIcon, Maximize2, Video, X} from 'lucide-react';
+import {ChevronDown, ChevronUp, Download, FileJson, Files, Image as ImageIcon, Maximize2, Play, X} from 'lucide-react';
 import {getJsonArtifact} from './api';
 import {t, tl} from './i18n';
 import {
@@ -20,6 +20,8 @@ import {
   type StoryboardPreview,
 } from './artifactPresentation';
 import type {Artifact, JsonValue, SessionSummary} from './types';
+import {ExportMenu, MediaPreviewDialog, VisualLibraryView} from './VisualLibraryView';
+import {downloadUrl, finalVideo, mediaUrl} from './visualLibrary';
 
 export function ArtifactsView({session, artifacts}: {session?: SessionSummary; artifacts: Artifact[]}) {
   const jsonArtifacts = useMemo(
@@ -32,6 +34,7 @@ export function ArtifactsView({session, artifacts}: {session?: SessionSummary; a
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [view, setView] = useState<'all' | 'documents' | 'visuals'>('all');
+  const film = useMemo(() => finalVideo(artifacts), [artifacts]);
   const [previewArtifact, setPreviewArtifact] = useState<Artifact>();
   const mediaArtifacts = useMemo(
     () => artifacts
@@ -66,6 +69,13 @@ export function ArtifactsView({session, artifacts}: {session?: SessionSummary; a
       <header>
         <div><span>{t('Generated files')}</span><h1>{session ? projectTitle(session) : t('Artifacts')}</h1></div>
         <span className="artifact-file-count">{t('{documents} documents · {visuals} visuals', {documents: jsonArtifacts.length, visuals: mediaArtifacts.length})}</span>
+        {session && (
+          <div className="artifact-actions">
+            {film && <button className="download-button" onClick={() => setPreviewArtifact(film)}><Play size={14} />{t('Watch the final video')}</button>}
+            {film && <a className="download-button" href={downloadUrl(film)} download={film.name}><Download size={14} />{t('Download the final video')}</a>}
+            <ExportMenu sessionId={session.sessionId} hasVisuals={mediaArtifacts.length > 0} hasDocuments={artifacts.some((artifact) => artifact.kind === 'document')} />
+          </div>
+        )}
       </header>
       <div className="artifact-view-switcher" role="tablist" aria-label={t('Artifact type')}>
         {(['all', 'documents', 'visuals'] as const).map((option) => (
@@ -131,42 +141,11 @@ export function ArtifactsView({session, artifacts}: {session?: SessionSummary; a
             </section>
           )}
           {view === 'visuals' && (
-            <VisualArtifacts artifacts={mediaArtifacts} onPreview={setPreviewArtifact} />
+            <VisualLibraryView artifacts={artifacts} onPreview={setPreviewArtifact} />
           )}
         </>
       )}
       {previewArtifact && <MediaPreviewDialog artifact={previewArtifact} onClose={() => setPreviewArtifact(undefined)} />}
-    </section>
-  );
-}
-
-function VisualArtifacts({artifacts, onPreview}: {artifacts: Artifact[]; onPreview: (artifact: Artifact) => void}) {
-  return (
-    <section className="artifact-visuals">
-      {artifacts.length > 0 ? (
-        <div className="render-grid">
-          {artifacts.map((artifact) => (
-            <article key={artifact.path} className="render-item">
-              <button className="render-media" onClick={() => onPreview(artifact)} aria-label={t('Preview {name}', {name: artifact.name})}>
-                {artifact.kind === 'image'
-                  ? <img src={mediaUrl(artifact)} alt={artifact.name} />
-                  : <video src={mediaUrl(artifact)} muted playsInline preload="metadata" />}
-                <i>{artifact.kind === 'video' ? <Video size={15} /> : <ImageIcon size={15} />}</i>
-              </button>
-              <span className="render-copy">
-                <strong>{visualArtifactLabel(artifact)}</strong>
-                <small>{formatBytes(artifact.size)}</small>
-              </span>
-            </article>
-          ))}
-        </div>
-      ) : (
-        <div className="renders-empty">
-          <Film size={24} />
-          <strong>{t('No visual artifacts yet')}</strong>
-          <span>{t('Images and videos appear here during rendering')}</span>
-        </div>
-      )}
     </section>
   );
 }
@@ -200,32 +179,6 @@ function RelatedVisuals({artifacts, onPreview}: {artifacts: Artifact[]; onPrevie
         </div>
       )}
     </aside>
-  );
-}
-
-function MediaPreviewDialog({artifact, onClose}: {artifact: Artifact; onClose: () => void}) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
-  return (
-    <div className="media-preview-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <section className="media-preview-dialog" role="dialog" aria-modal="true" aria-label={t('Preview {name}', {name: visualArtifactLabel(artifact)})}>
-        <header>
-          <div><strong>{visualArtifactLabel(artifact)}</strong><span>{formatBytes(artifact.size)}</span></div>
-          <button className="icon-button" onClick={onClose} aria-label={t('Close preview')}><X size={18} /></button>
-        </header>
-        <div className="media-preview-stage">
-          {artifact.kind === 'image'
-            ? <img src={mediaUrl(artifact)} alt={visualArtifactLabel(artifact)} />
-            : <video src={mediaUrl(artifact)} controls autoPlay playsInline preload="metadata" />}
-        </div>
-      </section>
-    </div>
   );
 }
 
@@ -457,11 +410,6 @@ function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function mediaUrl(artifact: Artifact): string {
-  const separator = artifact.url.includes('?') ? '&' : '?';
-  return `${artifact.url}${separator}updated=${encodeURIComponent(artifact.updatedAt)}`;
 }
 
 function visualArtifactLabel(artifact: Artifact): string {

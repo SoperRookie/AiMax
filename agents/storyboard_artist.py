@@ -50,6 +50,9 @@ The user will provide the following input.
 - Each shot requires an independent description without reference to each other.
 - When the shot focuses on a character, describe which specific body part the focus is on.
 - When describing a character, it is necessary to indicate the direction they are facing.
+- Design the sequence the way a director writes a shot list, not as a row of plain continuous takes. Where the story benefits, use editing devices: a title card (text on black), a flashback in quick cuts, a montage that compresses time, an insert of a telling detail, sound from the next shot arriving early, a flash or colour change as a transition. Vary shot sizes and camera moves from shot to shot.
+- Besides the detailed `visual_desc` and `audio_desc`, fill the three shot-list columns for every shot: `shot_type` (shot size and camera move, or the editing device, in a few words), `summary` (one short plain sentence of what the audience sees) and `sound` (the line, voice-over, on-screen text or key sound, as short as possible). They must say the same thing as the detailed descriptions.
+- Write a character's inner voice or narration as voice-over: in `audio_desc` as `[Speaker] Name (OS): line`, and in `sound` prefixed with OS.
 """
 
 

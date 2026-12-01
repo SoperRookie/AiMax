@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import json
 import logging
@@ -15,6 +16,7 @@ from agents.best_image_selector import BestImageSelector
 from agents.environment_designer import EnvironmentDesigner
 from interfaces.environment_design import EnvironmentDesign
 from utils.dialogue import dialogue_plan
+from utils.shot_list import render_shot_list
 import yaml
 from interfaces import *
 from langchain.chat_models import init_chat_model
@@ -173,6 +175,7 @@ class Script2VideoPipeline:
             user_requirement=f"{user_requirement}\nKeep every shot consistent with this environment design. {environment.brief()}".strip(),
             quiet=quiet,
         )
+        self.write_shot_list(storyboard, environment)
         _emit_text_plan_progress(progress, "decompose_shots", "Decomposing shot visual descriptions", {"shot_count": len(storyboard)})
         shot_descriptions = await self.decompose_visual_descriptions(
             shot_brief_descriptions=storyboard,
@@ -225,6 +228,14 @@ class Script2VideoPipeline:
             json.dump(environment.model_dump(), f, ensure_ascii=False, indent=4)
         _pipeline_print(quiet, f"✅ Designed the environment and saved to {path}.")
         return environment
+
+    def write_shot_list(self, storyboard, environment=None) -> str:
+        """Write the storyboard as a director's shot list (shot_list.md) for review before rendering."""
+        scene = re.fullmatch(r"scene_(\d+)", os.path.basename(os.path.normpath(self.working_dir)))
+        text = render_shot_list(storyboard, environment, scene_number=int(scene.group(1)) + 1 if scene else None)
+        with open(os.path.join(self.working_dir, "shot_list.md"), "w", encoding="utf-8") as f:
+            f.write(text)
+        return text
 
     def plan_dialogue(self, shot_descriptions) -> list:
         """Write every spoken line, by shot and speaker, to dialogue.json for review before rendering."""

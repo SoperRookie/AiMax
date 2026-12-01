@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 class EnvironmentDesign(BaseModel):
     """The look and feel of one scene's setting, fixed before shots are drawn."""
 
+    title: str = Field(default="", description="A heading for the scene in a few words: the place, then time and look in brackets, e.g. 'Modern street (day, realistic warm tones)'.")
     location: str = Field(description="Where the scene takes place and what the space looks like: layout, architecture or terrain, scale.")
     time_and_weather: str = Field(description="Time of day, season and weather.")
     lighting: str = Field(description="Light sources, direction, quality and contrast.")

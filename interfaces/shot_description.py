@@ -37,6 +37,23 @@ class ShotBriefDescription(BaseModel):
         ],
     )
 
+    # The shot list: the same shot in the short form a director reads.
+    shot_type: str = Field(
+        default="",
+        description="Shot-list column 1. The shot size and camera move, or the editing device, in a few words.",
+        examples=["Wide shot, tracking", "Close-up", "Black title card", "Quick-cut flashback", "Montage, desaturated", "Close-up, flash to white"],
+    )
+    summary: str = Field(
+        default="",
+        description="Shot-list column 2. One short plain sentence saying what the audience sees. No camera terms, no angle brackets.",
+        examples=["Alice crouches at the kerb and unzips the bag", "A stack of cash and a director's business card"],
+    )
+    sound: str = Field(
+        default="",
+        description="Shot-list column 3. The spoken line, voice-over (prefixed OS), on-screen text or the one sound that matters, as short as possible. Empty when the shot is silent.",
+        examples=["Zip opening", 'OS: "Nobody even wanted it back"', 'Caption: "Ten minutes earlier"', "Engine roar, screams"],
+    )
+
     # sound_effect: Optional[str] = Field(
     #     default=None,
     #     description="The sound effects used in the shot.",

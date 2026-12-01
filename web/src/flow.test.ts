@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {durationSummary, flowSteps, nextAction, progressEntry, stageItems, stepOfProgress} from './flow';
+import {durationSummary, flowSteps, nextAction, progressEntry, shotScenes, stageItems, stepOfProgress} from './flow';
 
 const statuses = (input: Parameters<typeof flowSteps>[0]) => flowSteps(input).map((step) => `${step.key}:${step.status}`).join(' ');
 
@@ -113,5 +113,36 @@ describe('stage details', () => {
       .toMatchObject({step: 'video', failed: true, message: 'ComfyUI is busy'});
     expect(progressEntry({type: 'token'})).toBeNull();
     expect(progressEntry({type: 'tool_result', tool_result: {name: 'x', ok: true}})).toBeNull();
+  });
+
+  it('lays storyboards out as a shot list numbered through the film', () => {
+    const scenes = shotScenes([
+      {
+        path: 'idea2video/scene_1/storyboard.json',
+        storyboard: [{idx: 0, shot_type: '近景转白闪', summary: '林小枫抬头', sound: 'OS：“原来那狗是报丧”', visual_desc: 'long'}],
+        environment: {location: '一条街。车来车往'},
+      },
+      {
+        path: 'idea2video/scene_0/storyboard.json',
+        storyboard: [
+          {idx: 0, shot_type: '黑底字幕', summary: '“十分钟前”', sound: '狗叫声先入'},
+          {idx: 1, visual_desc: '远景，<林小枫>走在街上。镜头跟拍', audio_desc: '[Sound Effect] 拉链声\n[Speaker] 林小枫：走了'},
+        ],
+        environment: {title: '现代街头（白天，写实暖色）', location: '一条街'},
+      },
+      {path: 'script2video/storyboard.json', storyboard: null},
+    ]);
+    expect(scenes).toEqual([
+      {
+        path: 'idea2video/scene_0/storyboard.json',
+        scene: 1,
+        title: '现代街头（白天，写实暖色）',
+        rows: [
+          {number: 1, shotType: '黑底字幕', summary: '“十分钟前”', sound: '狗叫声先入'},
+          {number: 2, shotType: '', summary: '远景，林小枫走在街上', sound: '林小枫：走了'},
+        ],
+      },
+      {path: 'idea2video/scene_1/storyboard.json', scene: 2, title: '一条街', rows: [{number: 3, shotType: '近景转白闪', summary: '林小枫抬头', sound: 'OS：“原来那狗是报丧”'}]},
+    ]);
   });
 });

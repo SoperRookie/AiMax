@@ -122,7 +122,7 @@ if ($Brain -eq 'ollama') {
 Write-Host "大脑：$($chosen.Label)" -ForegroundColor Cyan
 
 # 只有选本地 Ollama 当大脑时才需要它：没运行就在后台拉起来。它不随本脚本退出，要停止请在任务管理器里结束 ollama。
-# 选了命令行当大脑后，对话、规划和看图都交给命令行，不再用 Ollama（小说转视频的向量检索除外）。
+# 选了命令行当大脑后，对话、规划和看图都交给命令行，不再用 Ollama（小说转视频的向量检索在 Ollama 没开时会改用内置检索）。
 $ollamaUrl = 'http://127.0.0.1:11434/api/tags'
 if ($Brain -eq 'ollama' -and -not (Test-Url $ollamaUrl)) {
     if (Get-Command ollama -ErrorAction SilentlyContinue) {

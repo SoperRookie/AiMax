@@ -4,6 +4,7 @@ import path from 'node:path';
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov']);
 const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.json']);
+const AUDIO_EXTENSIONS = new Set(['.wav', '.mp3', '.m4a', '.ogg']);
 
 export async function readSessionState(repoRoot) {
   const fallback = {activeSessionId: '', sessions: []};
@@ -237,7 +238,43 @@ export async function listSessionArtifacts(repoRoot, sessionId) {
   return artifacts.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
-const GENERATION_MODES = ['idea2video', 'script2video', 'novel2video'];
+export const EXPORT_SCOPES = ['all', 'visuals', 'documents'];
+
+/**
+ * Files of a project to put in an export archive, as [{name, path}] with forward-slash names.
+ * `visuals` is images, videos and audio; `documents` is the text plans; `all` is everything.
+ */
+export async function listExportFiles(repoRoot, sessionId, scope = 'all') {
+  const sessionRoot = resolveSessionRoot(repoRoot, sessionId);
+  const files = [];
+  const wanted = (extension) => {
+    if (scope === 'documents') return TEXT_EXTENSIONS.has(extension);
+    if (scope === 'visuals') return IMAGE_EXTENSIONS.has(extension) || VIDEO_EXTENSIONS.has(extension) || AUDIO_EXTENSIONS.has(extension);
+    return true;
+  };
+
+  async function walk(directory) {
+    let entries;
+    try {
+      entries = await readdir(directory, {withFileTypes: true});
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name, undefined, {numeric: true}))) {
+      if (entry.name.startsWith('.')) continue;
+      const absolute = path.join(directory, entry.name);
+      if (entry.isDirectory()) await walk(absolute);
+      else if (entry.isFile() && wanted(path.extname(entry.name).toLowerCase())) {
+        files.push({name: path.relative(sessionRoot, absolute).split(path.sep).join('/'), path: absolute});
+      }
+    }
+  }
+
+  await walk(sessionRoot);
+  return files;
+}
+
+const GENERATION_MODES =['idea2video', 'script2video', 'novel2video'];
 const MAX_DURATION_SECONDS = 600;
 
 /** Keep only the generation settings the Python side understands, with safe values. */

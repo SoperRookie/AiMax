@@ -34,6 +34,7 @@ from tools.video_generator_veo_yunwu_api import VideoGeneratorVeoYunwuAPI
 from .cli_chat_model import CliChatModel
 from .generation_settings import load_generation_settings, video_params, with_length_requirement
 from .gpu_turns import GpuTurns, TurnTakingChatModel
+from .local_retrieval import FallbackEmbeddings, LexicalEmbeddings, PassThroughReranker
 from .config import api_provider_from_base_url, comfyui_options, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, image_provider, llm_api_key, llm_base_url, llm_cli_command, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
 from .models import ToolResult
 from .config import image_num_candidates
@@ -719,38 +720,53 @@ class _IdentityRewriter:
 
 
 def _build_embedding_model() -> Any:
+    """The configured embedding service, or in-process lexical retrieval when none is configured or reachable."""
     api_key = embedding_api_key()
     base_url = embedding_base_url()
     provider = embedding_model_provider().strip().lower()
     if not api_key or not base_url:
-        raise RuntimeError("AIMAX_EMBEDDING_API_KEY or configs/agent.local.yaml embedding api_key/base_url is required for novel planning")
+        return LexicalEmbeddings()
     if provider != "openai":
         raise RuntimeError(f"Unsupported embedding model_provider: {provider}")
-    return OpenAIEmbeddings(model=embedding_model(), api_key=api_key, base_url=base_url)
+    return FallbackEmbeddings(OpenAIEmbeddings(model=embedding_model(), api_key=api_key, base_url=base_url))
 
 
-def _build_reranker() -> RerankerBgeSiliconapi:
+def _build_reranker() -> Any:
+    """The configured reranker; without one, the vector search's own order is used."""
     api_key = reranker_api_key()
     base_url = reranker_base_url()
     if not api_key or not base_url:
-        raise RuntimeError("AIMAX_RERANKER_API_KEY or configs/agent.local.yaml reranker api_key/base_url is required for novel planning")
+        return PassThroughReranker()
     return RerankerBgeSiliconapi(api_key=api_key, base_url=base_url, model=reranker_model())
 
 
-def _build_novel_pipeline(working_dir: Path) -> Novel2MoviePipeline:
+def _novel_agents(purpose: str) -> dict[str, Any]:
+    """The novel pipeline's text agents, on the CLI brain when one is set and on the llm API otherwise."""
+    cli = llm_cli_command()
     api_key = llm_api_key()
-    if not api_key:
-        raise RuntimeError("AIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for novel planning")
-    base_url = llm_base_url()
-    model = llm_model()
+    if not cli and not api_key:
+        raise RuntimeError(f"AIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for novel {purpose}")
+    settings = {"api_key": api_key or "unused", "base_url": llm_base_url(), "chat_model": llm_model()}
+    agents = {
+        "novel_compressor": NovelCompressor(**settings),
+        "event_extractor": EventExtractor(**settings),
+        "scene_extractor": SceneExtractor(**settings),
+        "global_information_planner": GlobalInformationPlanner(**settings),
+    }
+    if cli:
+        # A CLI brain does all of the text work; the API model these were built with is never called.
+        chat_model = _build_chat_model()
+        for agent in agents.values():
+            agent.chat_model = chat_model
+    return agents
+
+
+def _build_novel_pipeline(working_dir: Path) -> Novel2MoviePipeline:
     dummy = _UnavailableGenerator()
     return Novel2MoviePipeline(
-        novel_compressor=NovelCompressor(api_key=api_key, base_url=base_url, chat_model=model),
-        event_extractor=EventExtractor(api_key=api_key, base_url=base_url, chat_model=model),
+        **_novel_agents("planning"),
         embeddings=_build_embedding_model(),
         rerank_model=_build_reranker(),
-        scene_extractor=SceneExtractor(api_key=api_key, base_url=base_url, chat_model=model),
-        global_information_planner=GlobalInformationPlanner(api_key=api_key, base_url=base_url, chat_model=model),
         image_generator=dummy,
         rewriter=_IdentityRewriter(),
         script2video_pipeline=dummy,
@@ -759,19 +775,11 @@ def _build_novel_pipeline(working_dir: Path) -> Novel2MoviePipeline:
 
 
 def _build_novel_render_pipeline(working_dir: Path, chat_model: Any, image_generator: Any, video_generator: Any, num_image_candidates: int = DEFAULT_IMAGE_CANDIDATES) -> Novel2MoviePipeline:
-    api_key = llm_api_key()
-    if not api_key:
-        raise RuntimeError("AIMAX_LLM_API_KEY or configs/agent.local.yaml llm.api_key is required for novel rendering")
-    base_url = llm_base_url()
-    model = llm_model()
     script_pipeline = Script2VideoPipeline(chat_model=chat_model, image_generator=image_generator, video_generator=video_generator, working_dir=str(working_dir / "videos"), num_image_candidates=num_image_candidates)
     return Novel2MoviePipeline(
-        novel_compressor=NovelCompressor(api_key=api_key, base_url=base_url, chat_model=model),
-        event_extractor=EventExtractor(api_key=api_key, base_url=base_url, chat_model=model),
+        **_novel_agents("rendering"),
         embeddings=_build_embedding_model(),
         rerank_model=_build_reranker(),
-        scene_extractor=SceneExtractor(api_key=api_key, base_url=base_url, chat_model=model),
-        global_information_planner=GlobalInformationPlanner(api_key=api_key, base_url=base_url, chat_model=model),
         image_generator=image_generator,
         rewriter=_IdentityRewriter(),
         script2video_pipeline=script_pipeline,

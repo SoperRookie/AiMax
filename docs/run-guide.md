@@ -60,7 +60,7 @@ Copy-Item configs/agent.example.yaml configs/agent.local.yaml
 | `image` | 渲染时必填 | 关键帧和角色肖像生成 |
 | `video` | 渲染时必填 | 逐镜头视频生成 |
 | `image_selection.num_candidates` | 可选 | 每帧候选图数量,默认 2;设为 1 则不做视觉筛选 |
-| `embedding`、`reranker` | 仅 novel2video | 小说规划的向量检索与重排序 |
+| `embedding`、`reranker` | 否 | 小说规划的向量检索与重排序；不配置时用内置的字词匹配检索 |
 
 两条容易踩坑的规则:
 

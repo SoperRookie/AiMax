@@ -1,13 +1,15 @@
 import {createReadStream, existsSync} from 'node:fs';
-import {readFile} from 'node:fs/promises';
+import {readFile, stat} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createAgentPool} from './agents.mjs';
 import {readAgentConfig, saveAgentConfig} from './config-store.mjs';
 import {
+  EXPORT_SCOPES,
   artifactContentType,
   deleteSession,
+  listExportFiles,
   listSessionArtifacts,
   readGenerationSettings,
   readSessionHistory,
@@ -16,6 +18,7 @@ import {
   saveGenerationSettings,
   storeWorkspaceUpload,
 } from './server-lib.mjs';
+import {writeZip} from './zip.mjs';
 
 const webRoot = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(process.env.AIMAX_WORKSPACE_ROOT || path.resolve(webRoot, '..'));
@@ -87,7 +90,10 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, {artifacts: await listSessionArtifacts(repoRoot, url.searchParams.get('session') || '')});
     }
     if (url.pathname === '/api/artifact' && request.method === 'GET') {
-      return streamArtifact(response, url.searchParams.get('session') || '', url.searchParams.get('path') || '');
+      return streamArtifact(request, response, url.searchParams.get('session') || '', url.searchParams.get('path') || '', url.searchParams.has('download'));
+    }
+    if (url.pathname === '/api/export' && request.method === 'GET') {
+      return exportProject(response, url.searchParams.get('session') || '', url.searchParams.get('scope') || 'all');
     }
     if (url.pathname === '/api/uploads' && request.method === 'POST') {
       const sessionId = url.searchParams.get('session') || '';
@@ -241,14 +247,56 @@ function sendJson(response, status, payload) {
   response.end(JSON.stringify(payload));
 }
 
-async function streamArtifact(response, sessionId, relativePath) {
+async function streamArtifact(request, response, sessionId, relativePath, download) {
   const filePath = resolveArtifactPath(repoRoot, sessionId, relativePath);
   if (!existsSync(filePath)) return sendJson(response, 404, {error: 'Artifact not found'});
-  response.writeHead(200, {
+  const {size} = await stat(filePath);
+  const headers = {
     'Content-Type': artifactContentType(filePath),
     'Cache-Control': 'private, max-age=60',
-  });
+    'Accept-Ranges': 'bytes',
+  };
+  if (download) headers['Content-Disposition'] = attachment(path.basename(filePath));
+  // Byte ranges let the browser seek inside a video instead of downloading it from the start.
+  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range || '');
+  if (range && (range[1] || range[2]) && size > 0) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (start > end || start >= size) {
+      response.writeHead(416, {'Content-Range': `bytes */${size}`});
+      return response.end();
+    }
+    response.writeHead(206, {...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1});
+    return createReadStream(filePath, {start, end}).pipe(response);
+  }
+  response.writeHead(200, {...headers, 'Content-Length': size});
   createReadStream(filePath).pipe(response);
+}
+
+function attachment(name, asciiName = '') {
+  // Old clients read the plain filename, which must be ASCII; current ones read the UTF-8 one.
+  const safe = (text) => text.replace(/[^ -~]|["\\]/g, '_');
+  const ascii = /^[ -~]+$/.test(name) ? safe(name) : asciiName || safe(name);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
+/** Download a project's files as one ZIP archive: everything, only the visuals, or only the text plans. */
+async function exportProject(response, sessionId, scope) {
+  if (!EXPORT_SCOPES.includes(scope)) return sendJson(response, 400, {error: `scope must be one of ${EXPORT_SCOPES.join(', ')}`});
+  const files = await listExportFiles(repoRoot, sessionId, scope);
+  if (files.length === 0) return sendJson(response, 404, {error: 'Nothing to export yet'});
+  const state = await readSessionState(repoRoot);
+  const project = state.sessions.find((session) => session.sessionId === sessionId)?.projectName || sessionId;
+  const name = `${String(project).replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 60) || sessionId}-${scope}.zip`;
+  response.writeHead(200, {'Content-Type': 'application/zip', 'Content-Disposition': attachment(name, `${sessionId}-${scope}.zip`), 'Cache-Control': 'no-store'});
+  try {
+    await writeZip(response, files);
+    response.end();
+  } catch (error) {
+    // The headers are gone already, so the only honest signal left is a broken download.
+    console.error(`export failed: ${error instanceof Error ? error.message : error}`);
+    response.destroy();
+  }
 }
 
 async function serveProductionApp(response, pathname) {

@@ -3223,3 +3223,384 @@ kbd {
 .stage-log li.is-failed {
   color: var(--red);
 }
+
+/* Shot list: the storyboard as a director reads it. */
+.shot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+}
+
+.shot-list table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.shot-list caption {
+  padding: 9px 12px;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: left;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.shot-list th,
+.shot-list td {
+  padding: 7px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+
+.shot-list th {
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.shot-list td {
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.shot-list td:first-child {
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.shot-list td:nth-child(2) {
+  min-width: 7em;
+  color: var(--accent-ink);
+}
+
+.shot-list td:nth-child(4) {
+  min-width: 9em;
+}
+
+.shot-list tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* ---------- Visual library, export and the finished film ---------- */
+
+.artifact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.download-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.download-button:hover {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+
+.export-menu {
+  position: relative;
+}
+
+.export-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  color: var(--accent-ink);
+  font-size: 13px;
+  list-style: none;
+  white-space: nowrap;
+  background: var(--accent-soft, var(--surface-2));
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.export-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.export-menu-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: 290px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+
+.export-menu-list > * {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 10px;
+  color: var(--ink-2);
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
+
+.export-menu-list > a:hover {
+  background: var(--surface-2);
+}
+
+.export-menu-list strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.export-menu-list em {
+  padding: 1px 6px;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-style: normal;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+}
+
+.export-menu-list small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.export-menu-list .is-disabled {
+  opacity: 0.5;
+}
+
+.visual-library {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.visual-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.visual-group > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.visual-group > header h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.visual-group > header > span {
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+.scene-video-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 5px 10px;
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: 12.5px;
+  background: none;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.scene-video-button:hover {
+  border-color: var(--accent);
+}
+
+.visual-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.visual-row h3 {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.visual-row-empty {
+  margin: 4px 0 0;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+.visual-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 12px;
+}
+
+.visual-tile {
+  min-width: 0;
+}
+
+.visual-tile-copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 12.5px;
+}
+
+.visual-tile-copy strong {
+  overflow: hidden;
+  color: var(--ink-2);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visual-tile-copy a {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  color: var(--faint);
+  border-radius: 6px;
+}
+
+.visual-tile-copy a:hover {
+  color: var(--accent-ink);
+  background: var(--surface-2);
+}
+
+.working-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.working-toggle small {
+  color: var(--faint);
+}
+
+.final-video-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.final-video {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  min-width: 0;
+}
+
+.final-video video {
+  width: 100%;
+  max-height: 62vh;
+  background: #000;
+  border-radius: var(--radius);
+}
+
+.final-video.is-compact {
+  max-width: 560px;
+}
+
+.final-video.is-compact {
+  max-width: 420px;
+}
+
+.final-video.is-compact video {
+  max-height: 236px;
+}
+
+.final-video figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.final-video figcaption > span {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.final-video figcaption strong {
+  color: var(--ink);
+  font-size: 13.5px;
+}
+
+.final-video figcaption small {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.media-preview-dialog > header .download-button {
+  margin-left: auto;
+  margin-right: 8px;
+}
+
+@media (max-width: 720px) {
+  .visual-row {
+    grid-template-columns: 1fr;
+  }
+}

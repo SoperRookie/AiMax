@@ -48,7 +48,7 @@ async function startServer() {
     const response = await fetch(`${base}${route}`, {method, headers: {'Content-Type': 'application/json'}, body: body ? JSON.stringify(body) : undefined});
     return response.json();
   };
-  return {call};
+  return {call, base, root};
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
@@ -98,5 +98,71 @@ describe('work in progress', () => {
     await call('POST', '/api/agent/stop', {sessionId: 'session-2'});
     await settle();
     expect((await call('GET', '/api/agent/status')).tasks).toEqual([]);
+  }, 30_000);
+});
+
+describe('downloads', () => {
+  it('exports a project as a ZIP archive, by scope', async () => {
+    const {call, base, root} = await startServer();
+    const scene = path.join(root, '.working_dir', 'session-1', 'idea2video', 'scene_0');
+    await mkdir(path.join(scene, 'shots', '0'), {recursive: true});
+    await writeFile(path.join(scene, 'storyboard.json'), '[{"idx": 0}]');
+    await writeFile(path.join(scene, 'shots', '0', '首帧.png'), Buffer.from([1, 2, 3, 4, 5]));
+    await writeFile(path.join(scene, 'shots', '0', 'voice.wav'), 'RIFF');
+    await writeFile(path.join(root, '.working_dir', 'session-1', '.generation_settings.json'), '{}');
+
+    const entries = async (scope) => {
+      const response = await fetch(`${base}/api/export?session=session-1&scope=${scope}`);
+      expect(response.headers.get('content-type')).toBe('application/zip');
+      expect(response.headers.get('content-disposition')).toContain(`filename="Ocean-${scope}.zip"`);
+      const archive = Buffer.from(await response.arrayBuffer());
+      const end = archive.length - 22;
+      expect(archive.readUInt32LE(end)).toBe(0x06054b50);
+      const names = [];
+      let offset = archive.readUInt32LE(end + 16);
+      for (let index = 0; index < archive.readUInt16LE(end + 10); index += 1) {
+        expect(archive.readUInt32LE(offset)).toBe(0x02014b50);
+        const length = archive.readUInt16LE(offset + 28);
+        const name = archive.subarray(offset + 46, offset + 46 + length).toString('utf8');
+        // Each directory record points at a local header followed by the file's bytes.
+        const local = archive.readUInt32LE(offset + 42);
+        const size = archive.readUInt32LE(offset + 24);
+        expect(archive.readUInt32LE(local)).toBe(0x04034b50);
+        names.push([name, archive.subarray(local + 30 + length, local + 30 + length + size).toString('latin1')]);
+        offset += 46 + length;
+      }
+      return names.sort(([left], [right]) => (left < right ? -1 : 1));
+    };
+    expect(await entries('all')).toEqual([
+      ['idea2video/scene_0/shots/0/voice.wav', 'RIFF'],
+      ['idea2video/scene_0/shots/0/首帧.png', ''],
+      ['idea2video/scene_0/storyboard.json', '[{"idx": 0}]'],
+    ]);
+    expect((await entries('visuals')).map(([name]) => name)).toEqual(['idea2video/scene_0/shots/0/voice.wav', 'idea2video/scene_0/shots/0/首帧.png']);
+    expect((await entries('documents')).map(([name]) => name)).toEqual(['idea2video/scene_0/storyboard.json']);
+
+    expect((await call('GET', '/api/export?session=session-2')).error).toMatch(/Nothing to export/);
+    expect((await call('GET', '/api/export?session=session-1&scope=secrets')).error).toMatch(/scope/);
+  }, 30_000);
+
+  it('serves byte ranges so videos can be seeked, and whole files as downloads', async () => {
+    const {base, root} = await startServer();
+    const folder = path.join(root, '.working_dir', 'session-1', 'idea2video');
+    await mkdir(folder, {recursive: true});
+    await writeFile(path.join(folder, 'final_video.mp4'), '0123456789');
+    const url = `${base}/api/artifact?session=session-1&path=idea2video/final_video.mp4`;
+
+    const part = await fetch(url, {headers: {Range: 'bytes=2-5'}});
+    expect(part.status).toBe(206);
+    expect(part.headers.get('content-range')).toBe('bytes 2-5/10');
+    expect(await part.text()).toBe('2345');
+    expect(await (await fetch(url, {headers: {Range: 'bytes=7-'}})).text()).toBe('789');
+    expect(await (await fetch(url, {headers: {Range: 'bytes=-3'}})).text()).toBe('789');
+    expect((await fetch(url, {headers: {Range: 'bytes=50-'}})).status).toBe(416);
+
+    const whole = await fetch(`${url}&download=1`);
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get('content-disposition')).toContain('attachment; filename="final_video.mp4"');
+    expect(await whole.text()).toBe('0123456789');
   }, 30_000);
 });

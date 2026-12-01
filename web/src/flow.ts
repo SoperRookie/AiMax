@@ -140,6 +140,53 @@ export function stageItems(step: FlowStepKey, artifactPaths: string[]): StageIte
   }
 }
 
+// -- shot list -----------------------------------------------------------------
+
+export type ShotRow = {number: number; shotType: string; summary: string; sound: string};
+export type ShotScene = {path: string; scene: number | null; title: string; rows: ShotRow[]};
+
+const text = (value: unknown) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
+
+function firstSentence(value: string, limit: number) {
+  const end = value.search(/[。.!！?？;；]/);
+  const sentence = end > 0 ? value.slice(0, end) : value;
+  return sentence.length <= limit ? sentence : `${sentence.slice(0, limit - 1).trimEnd()}…`;
+}
+
+/** The spoken lines of a tagged audio description when it has any, otherwise its first sound. */
+function soundOf(audio: string) {
+  const spoken = [...audio.matchAll(/\[Speaker\]\s*([^\[]+)/gi)].map((match) => match[1].trim()).filter(Boolean);
+  if (spoken.length > 0) return spoken.join(' / ');
+  return firstSentence(audio.replace(/\[[^\]]+\]\s*/g, ''), 60);
+}
+
+/**
+ * Storyboards as a director's shot list: one table per scene, shots numbered through the whole film.
+ * Storyboards written before the short columns existed are summarised from their long descriptions.
+ */
+export function shotScenes(sources: {path: string; storyboard: unknown; environment?: unknown}[]): ShotScene[] {
+  let number = 0;
+  return [...sources]
+    .sort((left, right) => left.path.localeCompare(right.path, undefined, {numeric: true}))
+    .map((source) => {
+      const shots = Array.isArray(source.storyboard) ? source.storyboard : [];
+      const environment = (source.environment && typeof source.environment === 'object' ? source.environment : {}) as Record<string, unknown>;
+      const scene = source.path.match(/scene_(\d+)\//);
+      return {
+        path: source.path,
+        scene: scene ? Number(scene[1]) + 1 : null,
+        title: text(environment.title) || firstSentence(text(environment.location), 40),
+        rows: shots.filter((shot): shot is Record<string, unknown> => Boolean(shot) && typeof shot === 'object').map((shot) => ({
+          number: ++number,
+          shotType: text(shot.shot_type),
+          summary: text(shot.summary) || firstSentence(text(shot.visual_desc).replace(/[<>]/g, ''), 80),
+          sound: text(shot.sound) || soundOf(text(shot.audio_desc)),
+        })),
+      };
+    })
+    .filter((scene) => scene.rows.length > 0);
+}
+
 /** Which step a progress report from the agent's tools belongs to. */
 export function stepOfProgress(tool: string, stage: string): FlowStepKey {
   if (/render/i.test(tool)) return 'video';
