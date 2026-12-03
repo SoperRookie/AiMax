@@ -223,3 +223,32 @@ class TestClientHttpErrors(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestParserToleratesLeakedReasoning(unittest.TestCase):
+    """A local reasoning model may write its thinking in front of the JSON answer."""
+
+    def _parser(self):
+        from pydantic import BaseModel
+
+        from utils.robust_json_parser import TrailingCommaTolerantPydanticOutputParser
+
+        class Answer(BaseModel):
+            name: str
+            tags: list[str]
+
+        return TrailingCommaTolerantPydanticOutputParser(pydantic_object=Answer)
+
+    def test_text_before_a_stray_closing_think_tag_is_dropped(self):
+        answer = self._parser().parse('好的，先想一下 {不是答案}\n</think>\n\n{\n  "name": "a",\n  "tags": ["x"]\n}')
+        self.assertEqual(answer.name, "a")
+
+    def test_untagged_preamble_is_dropped(self):
+        answer = self._parser().parse('起来\n我需要输出一个 {name, tags} 对象。\n\n{\n  "name": "b",\n  "tags": ["x", "y",],\n}')
+        self.assertEqual(answer.tags, ["x", "y"])
+
+    def test_text_without_json_still_fails(self):
+        from langchain_core.exceptions import OutputParserException
+
+        with self.assertRaises(OutputParserException):
+            self._parser().parse("我不能完成这个请求。")

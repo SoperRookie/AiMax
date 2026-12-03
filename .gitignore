@@ -32,3 +32,6 @@ CLAUDE.md
 project_plan/
 project_working/
 user_idea/
+
+# IDE
+.idea/
