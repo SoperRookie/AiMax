@@ -32,7 +32,7 @@ from tools.video_generator_openrouter_api import VideoGeneratorOpenRouterAPI
 from tools.video_generator_veo_yunwu_api import VideoGeneratorVeoYunwuAPI
 
 from .cli_chat_model import CliChatModel
-from .generation_settings import load_generation_settings, video_params, with_length_requirement
+from .generation_settings import load_generation_settings, target_shot_count, video_params, with_length_requirement
 from .gpu_turns import GpuTurns, TurnTakingChatModel
 from .local_retrieval import FallbackEmbeddings, LexicalEmbeddings, PassThroughReranker
 from .config import api_provider_from_base_url, comfyui_options, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, image_provider, llm_api_key, llm_base_url, llm_cli_command, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
@@ -340,9 +340,10 @@ class AiMaxAdapters:
             return ToolResult("aimax_novel_planning", False, str(exc), {"error_type": "exception", "session_id": session_id})
 
         checklist = self.session_index.artifact_checklist(session_id)
-        generated = [path for path, present in checklist.items() if path.startswith("novel2video/") and present and not generated_before.get(path)]
-        reused = [path for path, present in checklist.items() if path.startswith("novel2video/") and present and generated_before.get(path)]
-        missing = [path for path, present in checklist.items() if path.startswith("novel2video/") and not present]
+        text_paths = [path for path in checklist if path.startswith("novel2video/") and not path.endswith(".mp4")]
+        generated = [path for path in text_paths if checklist[path] and not generated_before.get(path)]
+        reused = [path for path in text_paths if checklist[path] and generated_before.get(path)]
+        missing = [path for path in text_paths if not checklist[path]]
         ready = _novel_text_ready(checklist)
         self.session_index.update_stage(session_id, "novel_planned" if ready else "novel_planning", "Novel structured text planning complete" if ready else "Novel structured text planning partially complete")
         if runtime:
@@ -408,21 +409,23 @@ class AiMaxAdapters:
                 novel_dir = working_dir / "novel2video"
                 pipeline = _build_novel_render_pipeline(novel_dir, chat_model, image_generator, video_generator, num_image_candidates=num_image_candidates)
                 with _suppress_pipeline_output():
-                    render_result = await pipeline.render_video_artifacts(style=str(session.get("style", "")), user_requirement=str(session.get("user_requirement", "")), quiet=True, progress=_pipeline_progress(runtime, session_id))
+                    render_result = await pipeline.render_video_artifacts(style=str(session.get("style", "")), user_requirement=str(session.get("user_requirement", "")), quiet=True, progress=_pipeline_progress(runtime, session_id), target_shots=target_shot_count(settings))
                 scene_videos_dir = Path(render_result["scene_videos_dir"])
-                self.session_index.update_stage(session_id, "novel_scene_rendered", "Novel scene videos rendered")
+                final_video = Path(render_result["final_video_path"])
+                self.session_index.update_stage(session_id, "rendered", "Final video rendered")
                 payload = {
                     "session_id": session_id,
                     "render_mode": "novel2video",
                     "render_started": True,
                     "render_completed": True,
                     "scene_render_completed": True,
-                    "final_video_path": None,
+                    "final_video_path": str(final_video.relative_to(self.workspace_root)),
                     "scene_videos_dir": str(scene_videos_dir.relative_to(self.workspace_root)),
                     "scene_video_dirs": [str(Path(path).relative_to(self.workspace_root)) for path in render_result.get("scene_video_dirs", [])],
                     "scene_count": render_result.get("scene_count", 0),
                     "missing": [],
                 }
+                payload.update(await _add_voice_track(settings, final_video, runtime, session_id))
                 _write_render_status(working_dir, status="rendered", payload=payload)
                 return ToolResult("aimax_render_video", True, json.dumps(payload, ensure_ascii=False, indent=2), payload)
         except Exception as exc:

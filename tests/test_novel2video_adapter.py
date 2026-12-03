@@ -44,7 +44,11 @@ class FakeReranker:
 
 
 class FakeSceneExtractor:
-    async def get_next_scene(self, relevant_chunks, event, previous_scenes):
+    def __init__(self):
+        self.requirements = []
+
+    async def get_next_scene(self, relevant_chunks, event, previous_scenes, user_requirement="", style=""):
+        self.requirements.append((user_requirement, style))
         return Scene(
             idx=len(previous_scenes),
             is_last=True,
@@ -173,7 +177,8 @@ class FakeNovelRenderPipeline:
     def __init__(self, working_dir: Path):
         self.working_dir = Path(working_dir)
 
-    async def render_video_artifacts(self, style, user_requirement="", progress=None, quiet=False):
+    async def render_video_artifacts(self, style, user_requirement="", progress=None, quiet=False, target_shots=0):
+        self.target_shots = target_shots
         if progress:
             progress("novel_portraits_start", "portraits", {})
             progress("novel_scene_render_start", "scene", {"event_idx": 0, "scene_idx": 0})
@@ -181,7 +186,9 @@ class FakeNovelRenderPipeline:
         scene_dir = self.working_dir / "videos" / "event_0" / "scene_0"
         scene_dir.mkdir(parents=True, exist_ok=True)
         (scene_dir / "final_video.mp4").write_text("video", encoding="utf-8")
+        (self.working_dir / "final_video.mp4").write_text("film", encoding="utf-8")
         return {
+            "final_video_path": str(self.working_dir / "final_video.mp4"),
             "character_portraits_dir": str(self.working_dir / "character_portraits"),
             "scene_videos_dir": str(self.working_dir / "videos"),
             "scene_video_dirs": [str(scene_dir)],
@@ -279,13 +286,146 @@ class NovelAdapterTests(unittest.IsolatedAsyncioTestCase):
             payload = json.loads(result.content)
             self.assertEqual(payload["render_mode"], "novel2video")
             self.assertTrue(payload["scene_render_completed"])
-            self.assertIsNone(payload["final_video_path"])
+            self.assertEqual(Path(payload["final_video_path"]), Path(record["working_dir"]) / "novel2video" / "final_video.mp4")
             self.assertEqual(payload["scene_count"], 1)
-            self.assertEqual(index.get(record["session_id"])["stage"], "novel_scene_rendered")
+            self.assertEqual(index.get(record["session_id"])["stage"], "rendered")
+            self.assertTrue(index.artifact_checklist(record["session_id"])["novel2video/final_video.mp4"])
             self.assertTrue((root / "novel2video" / "videos" / "event_0" / "scene_0" / "final_video.mp4").exists())
             stages = [event["progress"]["stage"] for event in progress_events if event.get("type") == "tool_progress"]
             self.assertIn("novel_scene_render_start", stages)
             self.assertIn("novel_render_completed", stages)
+
+
+class FakeScenePipeline:
+    """Stands in for Script2VideoPipeline: records each scene's call and leaves a scene film behind."""
+
+    def __init__(self):
+        self.working_dir = ""
+        self.calls = []
+
+    async def __call__(self, script, user_requirement, style, characters, character_portraits_registry, quiet=False, progress=None):
+        self.calls.append({"dir": self.working_dir, "user_requirement": user_requirement, "portraits": character_portraits_registry})
+        path = Path(self.working_dir) / "final_video.mp4"
+        path.write_text("scene", encoding="utf-8")
+        return str(path)
+
+
+class FakePortraitGenerator:
+    async def generate_single_image(self, prompt, size, reference_image_paths=None):
+        return SimpleNamespace(save=lambda path: Path(path).write_text("png", encoding="utf-8"))
+
+
+async def _identity(prompt):
+    return prompt
+
+
+class Novel2MovieCompletenessTests(unittest.IsolatedAsyncioTestCase):
+    """The novel workflow used to drop the user's requirement and stop at per-scene videos."""
+
+    def _pipeline(self, working_dir, **overrides):
+        parts = dict(
+            novel_compressor=FakeCompressor(),
+            event_extractor=FakeEventExtractor(),
+            embeddings=SimpleNamespace(model="fake-embedding"),
+            rerank_model=FakeReranker(),
+            scene_extractor=FakeSceneExtractor(),
+            global_information_planner=FakeGlobalPlanner(),
+            image_generator=FakePortraitGenerator(),
+            rewriter=_identity,
+            script2video_pipeline=FakeScenePipeline(),
+            working_dir=str(working_dir),
+        )
+        parts.update(overrides)
+        return Novel2MoviePipeline(**parts)
+
+    async def test_planning_hands_requirement_and_style_to_scene_extraction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pipeline = self._pipeline(tmp)
+            with patch("pipelines.novel2movie_pipeline.CacheBackedEmbeddings.from_bytes_store", return_value=object()), \
+                 patch("pipelines.novel2movie_pipeline.FAISS.from_texts", return_value=FakeKnowledgeBase()):
+                await pipeline.plan_text_artifacts("Hero opens a door.", user_requirement="keep it for children", style="watercolour", quiet=True)
+            self.assertEqual(pipeline.scene_extractor.requirements, [("keep it for children", "watercolour")])
+
+    def test_scene_prompt_carries_the_requirements_only_when_given(self):
+        from agents.scene_extractor import adaptation_requirements
+
+        self.assertEqual(adaptation_requirements("", " "), "")
+        section = adaptation_requirements("keep it for children", "watercolour")
+        self.assertIn("User requirement: keep it for children", section)
+        self.assertIn("Visual style: watercolour", section)
+
+    def test_shot_budget_is_shared_between_scenes(self):
+        from pipelines.novel2movie_pipeline import _shots_per_scene
+
+        self.assertEqual(_shots_per_scene(0, 3), [0, 0, 0])
+        self.assertEqual(_shots_per_scene(7, 3), [3, 2, 2])
+        self.assertEqual(_shots_per_scene(2, 3), [1, 1, 1])  # a scene cannot have no shots
+
+    async def test_render_joins_scenes_into_one_final_video(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_minimal_novel_artifacts(Path(tmp))
+            novel_dir = Path(tmp) / "novel2video"
+            pipeline = self._pipeline(novel_dir)
+            joined = []
+
+            def fake_concat(video_paths, output_path):
+                joined.append(list(video_paths))
+                Path(output_path).write_text("film", encoding="utf-8")
+
+            stages = []
+            with patch("pipelines.novel2movie_pipeline.concatenate_video_files", side_effect=fake_concat):
+                result = await pipeline.render_video_artifacts(style="noir", user_requirement="slow pace", target_shots=4, quiet=True, progress=lambda stage, message, metadata=None: stages.append(stage))
+
+            scene_film = novel_dir / "videos" / "event_0" / "scene_0" / "final_video.mp4"
+            self.assertEqual(joined, [[str(scene_film)]])
+            self.assertEqual(Path(result["final_video_path"]), novel_dir / "final_video.mp4")
+            self.assertTrue((novel_dir / "final_video.mp4").exists())
+            self.assertIn("concat_done", stages)
+            call = pipeline.script2video_pipeline.calls[0]
+            self.assertIn("slow pace", call["user_requirement"])
+            self.assertIn("exactly 4 shot(s)", call["user_requirement"])
+            self.assertTrue(Path(call["portraits"]["Hero"]["portrait"]["path"]).exists())
+
+    async def test_render_survives_a_character_reference_that_points_nowhere(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_minimal_novel_artifacts(Path(tmp))
+            novel_dir = Path(tmp) / "novel2video"
+            event_level = novel_dir / "global_information" / "characters" / "event_level" / "event_0_characters.json"
+            ghost = CharacterInEvent(index=0, identifier_in_event="Hero", active_scenes={0: "Nobody", 9: "Hero"}, static_features="adult")
+            event_level.write_text(json.dumps([ghost.model_dump()]), encoding="utf-8")
+            pipeline = self._pipeline(novel_dir)
+            with patch("pipelines.novel2movie_pipeline.concatenate_video_files", side_effect=lambda paths, output: Path(output).write_text("film", encoding="utf-8")):
+                result = await pipeline.render_video_artifacts(style="noir", quiet=True)
+            self.assertEqual(result["scene_count"], 1)
+            # No scene portrait could be drawn for Hero, so the scene is rendered without one.
+            self.assertEqual(pipeline.script2video_pipeline.calls[0]["portraits"], {})
+
+
+class NovelRenderSettingsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_render_applies_length_and_voice_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index = SessionIndex(tmp)
+            record = index.create(idea="novel", style="noir")
+            root = Path(tmp) / record["working_dir"]
+            write_minimal_novel_artifacts(root)
+            (root / ".generation_settings.json").write_text(json.dumps({"mode": "novel2video", "duration_seconds": 30, "voice": True}), encoding="utf-8")
+            pipelines = []
+
+            def factory(working_dir, chat_model, image_generator, video_generator, num_image_candidates=2):
+                pipelines.append(FakeNovelRenderPipeline(Path(working_dir)))
+                return pipelines[-1]
+
+            with patch("agent_runtime.aimax_adapters._build_chat_model", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters._build_image_generator", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters._build_video_generator", return_value=object()), \
+                 patch("agent_runtime.aimax_adapters._gpu_turns", return_value=None), \
+                 patch("agent_runtime.aimax_adapters._build_novel_render_pipeline", side_effect=factory), \
+                 patch("utils.voiceover.add_voiceover", return_value={"lines": 2}) as speak:
+                result = await AiMaxAdapters(Path(tmp), index).aimax_render_video({})
+            self.assertTrue(result.ok, result.content)
+            self.assertEqual(pipelines[0].target_shots, 6)  # 30 seconds at 5 seconds a shot
+            speak.assert_called_once_with(root / "novel2video")
+            self.assertEqual(json.loads(result.content)["voice_lines"], 2)
 
 
 if __name__ == "__main__":

@@ -47,7 +47,13 @@ def dialogue_lines(audio_desc: str) -> list[str]:
 def collect_shots(project_dir: Path) -> list[dict[str, Any]]:
     """Every rendered shot under *project_dir* in playback order, with its dialogue."""
     shots = []
-    scene_dirs = sorted(project_dir.glob("scene_*"), key=lambda path: int(path.name.split("_")[-1])) or [project_dir]
+    number = lambda path: int(path.name.split("_")[-1])
+    # A novel project keeps its scenes under videos/event_N/scene_M; the others under scene_N, or have a single scene.
+    scene_dirs = (
+        sorted(project_dir.glob("videos/event_*/scene_*"), key=lambda path: (number(path.parent), number(path)))
+        or sorted(project_dir.glob("scene_*"), key=number)
+        or [project_dir]
+    )
     for scene_dir in scene_dirs:
         shot_dirs = [path for path in (scene_dir / "shots").glob("*") if path.name.isdigit()]
         for shot_dir in sorted(shot_dirs, key=lambda path: int(path.name)):

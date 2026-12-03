@@ -55,6 +55,29 @@ class TestPriorityShotIdxs(unittest.TestCase):
         self.assertEqual(_collect_priority_shot_idxs(camera_tree), [7])
 
 
+class TestRenderPrioritisesParentShots(unittest.IsolatedAsyncioTestCase):
+    async def test_render_passes_parent_shot_indices_to_frame_generation(self):
+        # The render used to pass parent *camera* indices, so the wrong shots went first.
+        with tempfile.TemporaryDirectory() as tmp:
+            pipeline = Script2VideoPipeline(chat_model=MagicMock(), image_generator=MagicMock(), video_generator=MagicMock(), working_dir=tmp)
+            shots = [_shot(0, cam_idx=0), _shot(1, cam_idx=0), _shot(2, cam_idx=5)]
+            camera_tree = [
+                Camera(idx=0, active_shot_idxs=[0, 1]),
+                Camera(idx=5, active_shot_idxs=[2], parent_cam_idx=0, parent_shot_idx=1),
+            ]
+            pipeline.design_storyboard = AsyncMock(return_value=[])
+            pipeline.decompose_visual_descriptions = AsyncMock(return_value=shots)
+            pipeline.construct_camera_tree = AsyncMock(return_value=camera_tree)
+            pipeline.generate_frames_for_single_camera = AsyncMock()
+            pipeline.generate_video_for_single_shot = AsyncMock()
+            open(os.path.join(tmp, "final_video.mp4"), "wb").close()
+
+            await pipeline(script="s", user_requirement="", style="", characters=[], character_portraits_registry={}, quiet=True)
+
+            for call in pipeline.generate_frames_for_single_camera.await_args_list:
+                self.assertEqual(call.kwargs["priority_shot_idxs"], [1])
+
+
 class TestEventDictsAreInstanceState(unittest.TestCase):
     def _pipeline(self, working_dir):
         return Script2VideoPipeline(

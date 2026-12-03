@@ -23,6 +23,7 @@ Generate the next scene for a screenplay adaptation based on the provided input.
 - Event Description: A clear, concise summary of the event to adapt. The event description is enclosed within <EVENT_DESCRIPTION_START> and <EVENT_DESCRIPTION_END> tags.
 - Context Fragments: Multiple excerpts retrieved from the novel via RAG. These may contain irrelevant passages. Ignore any content not directly related to the event. The sequence of context fragments is enclosed within <CONTEXT_FRAGMENTS_START> and <CONTEXT_FRAGMENTS_END> tags. Each fragment in the sequence is enclosed within its own <FRAGMENT_N_START> and <FRAGMENT_N_END> tags, with N being the fragment number.
 - Previous Scenes (if any): Already adapted scenes for context (may be empty). The sequence of previous scenes is enclosed within <PREVIOUS_SCENES_START> and <PREVIOUS_SCENES_END> tags. Each scene is enclosed within its own <SCENE_N_START> and <SCENE_N_END> tags, with N being the scene number.
+- Adaptation Requirements (optional): What the user asked of the adaptation and the visual style of the film, enclosed within <ADAPTATION_REQUIREMENTS_START> and <ADAPTATION_REQUIREMENTS_END> tags. Follow them in how you describe the environment, the characters' look and the script, without contradicting the novel.
 
 **OUTPUT**
 {format_instructions}
@@ -59,6 +60,18 @@ human_prompt_template_get_next_scene = \
 
 
 
+def adaptation_requirements(user_requirement: str = "", style: str = "") -> str:
+    """The prompt section carrying the user's requirement and style; empty when neither is set."""
+    lines = []
+    if user_requirement.strip():
+        lines.append(f"User requirement: {user_requirement.strip()}")
+    if style.strip():
+        lines.append(f"Visual style: {style.strip()}")
+    if not lines:
+        return ""
+    return "\n<ADAPTATION_REQUIREMENTS_START>\n" + "\n".join(lines) + "\n<ADAPTATION_REQUIREMENTS_END>\n"
+
+
 class SceneExtractor:
     def __init__(
         self,
@@ -81,7 +94,9 @@ class SceneExtractor:
         self,
         relevant_chunks: List[str],
         event: Event,
-        previous_scenes: List[Scene]
+        previous_scenes: List[Scene],
+        user_requirement: str = "",
+        style: str = "",
     ) -> Scene:
 
         context_fragments_str = "\n".join([f"<FRAGMENT_{i}_START>\n{chunk}\n<FRAGMENT_{i}_END>" for i, chunk in enumerate(relevant_chunks)])
@@ -101,7 +116,7 @@ class SceneExtractor:
                     event_description=str(event),
                     context_fragments=context_fragments_str,
                     previous_scenes=previous_scenes_str,
-                )
+                ) + adaptation_requirements(user_requirement, style)
             )
         ]
 

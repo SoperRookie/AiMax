@@ -138,6 +138,16 @@ class VoiceoverTests(unittest.TestCase):
                     (folder / "video.mp4").write_bytes(b"v")
             self.assertEqual([shot["lines"] for shot in collect_shots(root)], [["one"], ["two"], ["three"]])
 
+    def test_novel_shots_are_collected_by_event_then_scene(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for event, scene, shot, line in [(10, 0, 0, "four"), (2, 1, 0, "three"), (2, 0, 1, "two"), (2, 0, 0, "one")]:
+                folder = root / "videos" / f"event_{event}" / f"scene_{scene}" / "shots" / str(shot)
+                folder.mkdir(parents=True)
+                (folder / "shot_description.json").write_text(json.dumps({"audio_desc": f'[Speaker] A: "{line}"'}), encoding="utf-8")
+                (folder / "video.mp4").write_bytes(b"v")
+            self.assertEqual([shot["lines"] for shot in collect_shots(root)], [["one"], ["two"], ["three"], ["four"]])
+
     def test_voice_track_is_optional_and_never_fails_the_render(self):
         self.assertEqual(asyncio.run(_add_voice_track({"voice": False}, "x/final_video.mp4", None, "s")), {})
         with patch("utils.voiceover.add_voiceover", return_value={"lines": 3}) as speak:

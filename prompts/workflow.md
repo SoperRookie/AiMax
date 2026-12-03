@@ -60,6 +60,9 @@ novel_text
   -> scenes
   -> global_characters
   -> scene_scripts
+  -> character_portraits
+  -> scene_videos
+  -> final_video
 ```
 
-Novel2Video requires explicit novel prose. Only use `aimax_novel_planning` when the user provides long prose, a novel excerpt, or explicitly asks to use supplied novel text. Novel planning stores the source at `novel2video/novel/novel.txt`, then produces `novel2video/novel/novel_compressed.txt` and downstream novel artifacts. Do not infer or fabricate a novel from a vague idea; use idea2video for vague ideas and script2video for explicit scripts. `aimax_novel_planning` only creates structured text artifacts under `novel2video/`; it does not generate portraits, scene videos, or final video. After novel structured text artifacts exist, do not render unless the user explicitly asks for scene render or end-to-end generation.
+Novel2Video requires explicit novel prose. Only use `aimax_novel_planning` when the user provides long prose, a novel excerpt, or explicitly asks to use supplied novel text. Novel planning stores the source at `novel2video/novel/novel.txt`, then produces `novel2video/novel/novel_compressed.txt` and downstream novel artifacts. Do not infer or fabricate a novel from a vague idea; use idea2video for vague ideas and script2video for explicit scripts. Pass the user's adaptation wishes as `user_requirement` and the visual style as `style`; they steer how scenes are written. `aimax_novel_planning` only creates structured text artifacts under `novel2video/`; it does not generate portraits, scene videos, or final video. After novel structured text artifacts exist, do not render unless the user explicitly asks for render or end-to-end generation. `aimax_render_video` then draws the character portraits, renders each scene under `novel2video/videos/event_<idx>/scene_<idx>/`, and joins the scenes into `novel2video/final_video.mp4`.

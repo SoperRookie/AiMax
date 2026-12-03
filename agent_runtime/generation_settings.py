@@ -73,6 +73,12 @@ def with_length_requirement(user_requirement: str, settings: dict[str, Any]) -> 
     return f"{user_requirement.strip()} {requirement}".strip()
 
 
+def target_shot_count(settings: dict[str, Any]) -> int:
+    """The number of shots the whole video should have, or 0 when no length is set."""
+    seconds = float(settings.get("duration_seconds") or 0)
+    return plan_duration(seconds, 16.0)[0] if seconds > 0 else 0
+
+
 def video_params(settings: dict[str, Any], fps: float) -> dict[str, Any]:
     """ComfyUI video params implied by the settings (the per-shot frame count), or {}."""
     seconds = float(settings.get("duration_seconds") or 0)
