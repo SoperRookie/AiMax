@@ -54,7 +54,7 @@ Main Characters Introduction: Briefly introduce the core characters, including t
 - Idea-Centric: Keep the user's core idea as the foundation; do not deviate from its essence. If the user's idea is vague, you can use creativity to make reasonable expansions.
 - Logical Consistency: Ensure that event progression and character actions within the story have logical motives and internal consistency, avoiding abrupt or contradictory plots.
 - Show, Don't Tell: Reveal characters' personalities and emotions through their actions, dialogues, and details, rather than stating them flatly. For example, use "He clenched - his fist, nails digging deep into his palm" instead of "He was very angry."
-- Originality & Compliance: Generate original content based on the user's idea, avoiding direct plagiarism of well-known existing works. The generated content must be positive, healthy, and comply with general content safety policies.
+- Originality & Compliance: Generate original content based on the user's idea, avoiding direct plagiarism of well-known existing works. <<CONTENT_GUIDELINE>>
 """
 
 human_prompt_template_develop_story = \
@@ -117,6 +117,9 @@ human_prompt_template_write_script_based_on_story = \
 """
 
 
+from utils.content_policy import with_content_guideline
+
+
 class Screenwriter:
     def __init__(
         self,
@@ -130,7 +133,7 @@ class Screenwriter:
         user_requirement: Optional[str] = None,
     ) -> str:
         messages = [
-            ("system", system_prompt_template_develop_story),
+            ("system", with_content_guideline(system_prompt_template_develop_story, "story")),
             ("human", human_prompt_template_develop_story.format(idea=idea, user_requirement=user_requirement)),
         ]
         response = await self.chat_model.ainvoke(messages)

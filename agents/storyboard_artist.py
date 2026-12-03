@@ -9,6 +9,7 @@ from utils.robust_json_parser import TrailingCommaTolerantPydanticOutputParser a
 from interfaces import CharacterInScene, ShotDescription, ShotBriefDescription
 
 from utils.retry import after_func
+from utils.content_policy import with_content_guideline
 
 
 
@@ -45,7 +46,7 @@ The user will provide the following input.
 - When designing a new shot, first consider whether it can be filmed using an existing camera position. Introduce a new one only if the shot size, angle, and focus differ significantly. If the camera undergoes significant movement, it cannot be used thereafter.
 - Keep character names in visual descriptions and speaker fields consistent with the character list. In visual descriptions, enclose names in angle brackets (e.g., <Alice>), but not in dialogue or speaker fields.
 - When describing visual elements, it is necessary to indicate the position of the element within the frame. For example, Character A is on the left side of the frame, facing toward the right, with a table in front of him. The table is positioned slightly to the left of the center of the frame. Ensure that invisible elements are not included. For instance, do not describe someone behind a closed door if they cannot be seen.
-- Avoid unsafe content (violence, discrimination, etc.) in visual descriptions. Use indirect methods like sound or suggestive imagery when needed, and substitute sensitive elements (e.g., ketchup for blood).
+- <<CONTENT_GUIDELINE>>
 - Assign at most one dialogue line per character per shot. Each line of dialogue should correspond to a shot.
 - Each shot requires an independent description without reference to each other.
 - When the shot focuses on a character, describe which specific body part the focus is on.
@@ -198,7 +199,7 @@ class StoryboardArtist:
 
         parser = PydanticOutputParser(pydantic_object=StoryboardResponse)
         messages = [
-            ('system', system_prompt_template_design_storyboard.format(format_instructions=parser.get_format_instructions())),
+            ('system', with_content_guideline(system_prompt_template_design_storyboard.format(format_instructions=parser.get_format_instructions()), "storyboard")),
             ('human', human_prompt_template_design_storyboard.format(script_str=script_str, characters_str=characters_str, user_requirement_str=user_requirement_str)),
         ]
         chain = self.chat_model | parser

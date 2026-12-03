@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 from utils.image_selection import image_candidate_count_from_config
@@ -48,6 +50,66 @@ def config_value(section: str, key: str, env_names: list[str], default: str = ""
     return default
 
 
+_TRUE = {"1", "true", "yes", "on"}
+_LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".intranet", ".home.arpa", ".localhost")
+
+
+def _network_section(workspace_root: str | Path = ".") -> dict[str, Any]:
+    section = load_agent_config(workspace_root).get("network", {})
+    return section if isinstance(section, dict) else {}
+
+
+def local_only(workspace_root: str | Path = ".") -> bool:
+    """Whether model services must be on this machine or the operator's own network.
+
+    Set with ``network.local_only: true`` or ``AIMAX_LOCAL_ONLY=1``. When on, a
+    service address that points anywhere else is an error instead of a request.
+    """
+    env = os.environ.get("AIMAX_LOCAL_ONLY", "").strip().lower()
+    if env:
+        return env in _TRUE
+    return _network_section(workspace_root).get("local_only") is True
+
+
+def local_hosts(workspace_root: str | Path = ".") -> list[str]:
+    """Extra host names that count as local: ``network.allowed_hosts`` plus ``AIMAX_LOCAL_HOSTS`` (comma separated)."""
+    configured = _network_section(workspace_root).get("allowed_hosts")
+    hosts = [item for item in configured if isinstance(item, str)] if isinstance(configured, list) else []
+    hosts += os.environ.get("AIMAX_LOCAL_HOSTS", "").split(",")
+    return [host.strip().lower() for host in hosts if host.strip()]
+
+
+def is_local_address(url: str, allowed_hosts: list[str] | None = None) -> bool:
+    """Whether *url* names this machine or a private network, judged from the address alone (no DNS lookup).
+
+    Loopback, private and link-local IP addresses are local; so are localhost,
+    names without a dot, names under an intranet suffix such as ``.local``,
+    and any host listed in *allowed_hosts*.
+    """
+    text = (url or "").strip()
+    host = (urlsplit(text if "//" in text else f"//{text}").hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    if host in (allowed_hosts or []):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost" or "." not in host or host.endswith(_LOCAL_SUFFIXES)
+    return address.is_loopback or address.is_private or address.is_link_local
+
+
+def _local_checked(url: str, setting: str, workspace_root: str | Path = ".") -> str:
+    """Return *url*, refusing one that leaves the local network when local-only is on."""
+    if url and local_only(workspace_root) and not is_local_address(url, local_hosts(workspace_root)):
+        raise RuntimeError(
+            f"network.local_only is on, but {setting} is {url}, which is not on this machine or a private network. "
+            f"Set {setting} to your own service (it falls back to a hosted default when left empty), "
+            "or list the host under network.allowed_hosts if it is yours."
+        )
+    return url
+
+
 def llm_model(workspace_root: str | Path = ".") -> str:
     return config_value("llm", "model", ["AIMAX_LLM_MODEL"], DEFAULT_LLM_MODEL, workspace_root)
 
@@ -57,7 +119,7 @@ def llm_model_provider(workspace_root: str | Path = ".") -> str:
 
 
 def llm_base_url(workspace_root: str | Path = ".") -> str:
-    return config_value("llm", "base_url", ["AIMAX_LLM_BASE_URL"], DEFAULT_LLM_BASE_URL, workspace_root)
+    return _local_checked(config_value("llm", "base_url", ["AIMAX_LLM_BASE_URL"], DEFAULT_LLM_BASE_URL, workspace_root), "llm.base_url", workspace_root)
 
 
 def llm_api_key(workspace_root: str | Path = ".") -> str:
@@ -75,11 +137,14 @@ def llm_cli_command(workspace_root: str | Path = ".") -> Any:
     """
     from .cli_chat_model import as_command, preset_command
 
+    section = load_agent_config(workspace_root).get("llm", {})
+    section = section if isinstance(section, dict) else {}
+    if local_only(workspace_root) and (os.environ.get("AIMAX_LLM_CLI", "").strip() or section.get("command") or section.get("cli")):
+        # What an agent CLI talks to cannot be checked from here, and the known ones use hosted models.
+        raise RuntimeError("network.local_only is on, so an agent CLI cannot be the text model (llm.cli, llm.command, AIMAX_LLM_CLI). Use llm.base_url with a model served on this machine or your own network.")
     model = config_value("llm", "cli_model", ["AIMAX_LLM_CLI_MODEL"], "", workspace_root)
     if preset := os.environ.get("AIMAX_LLM_CLI", "").strip():
         return preset_command(preset, model)
-    section = load_agent_config(workspace_root).get("llm", {})
-    section = section if isinstance(section, dict) else {}
     command = section.get("command")
     if isinstance(command, list) and command and all(isinstance(item, str) for item in command):
         return as_command(command)
@@ -93,7 +158,7 @@ def image_model(workspace_root: str | Path = ".") -> str:
 
 
 def image_base_url(workspace_root: str | Path = ".") -> str:
-    return config_value("image", "base_url", ["AIMAX_IMAGE_BASE_URL"], DEFAULT_IMAGE_BASE_URL, workspace_root)
+    return _local_checked(config_value("image", "base_url", ["AIMAX_IMAGE_BASE_URL"], DEFAULT_IMAGE_BASE_URL, workspace_root), "image.base_url", workspace_root)
 
 
 def image_api_key(workspace_root: str | Path = ".") -> str:
@@ -114,7 +179,7 @@ def embedding_model_provider(workspace_root: str | Path = ".") -> str:
 
 
 def embedding_base_url(workspace_root: str | Path = ".") -> str:
-    return config_value("embedding", "base_url", ["AIMAX_EMBEDDING_BASE_URL"], "", workspace_root)
+    return _local_checked(config_value("embedding", "base_url", ["AIMAX_EMBEDDING_BASE_URL"], "", workspace_root), "embedding.base_url", workspace_root)
 
 
 def embedding_api_key(workspace_root: str | Path = ".") -> str:
@@ -126,7 +191,7 @@ def reranker_model(workspace_root: str | Path = ".") -> str:
 
 
 def reranker_base_url(workspace_root: str | Path = ".") -> str:
-    return config_value("reranker", "base_url", ["AIMAX_RERANKER_BASE_URL"], "", workspace_root)
+    return _local_checked(config_value("reranker", "base_url", ["AIMAX_RERANKER_BASE_URL"], "", workspace_root), "reranker.base_url", workspace_root)
 
 
 def reranker_api_key(workspace_root: str | Path = ".") -> str:
@@ -138,7 +203,7 @@ def video_model(workspace_root: str | Path = ".") -> str:
 
 
 def video_base_url(workspace_root: str | Path = ".") -> str:
-    return config_value("video", "base_url", ["AIMAX_VIDEO_BASE_URL"], DEFAULT_VIDEO_BASE_URL, workspace_root)
+    return _local_checked(config_value("video", "base_url", ["AIMAX_VIDEO_BASE_URL"], DEFAULT_VIDEO_BASE_URL, workspace_root), "video.base_url", workspace_root)
 
 
 def video_api_key(workspace_root: str | Path = ".") -> str:
@@ -187,7 +252,7 @@ def comfyui_options(section: str, workspace_root: str | Path = ".") -> dict[str,
 
     options: dict[str, Any] = {
         "workflow": workflow_path("workflow"),
-        "base_url": config_value(section, "base_url", [f"{prefix}_BASE_URL"], "", workspace_root),
+        "base_url": _local_checked(config_value(section, "base_url", [f"{prefix}_BASE_URL"], "", workspace_root), f"{section}.base_url", workspace_root),
         "api_key": config_value(section, "api_key", [f"{prefix}_API_KEY"], "", workspace_root),
     }
     if section == "image":

@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from utils.content_policy import content_guideline
+
 
 @dataclass(slots=True)
 class PromptPart:
@@ -22,9 +24,12 @@ class PromptBuilder:
         self.tool_registry = tool_registry
 
     def build_parts(self, user_input: str) -> list[PromptPart]:
+        content = content_guideline("agent")
         return [
             PromptPart("agent.core", "Agent", self._read_prompt("agent.md"), "stable", "agent", True),
             PromptPart("workflow.core", "Workflow", self._read_prompt("workflow.md"), "stable", "workflow", True),
+            # Only an adults-only deployment has anything to say here.
+            *([PromptPart("content.rating", "Content", content, "stable", "content", True)] if content else []),
             PromptPart("tool.manifest", "Tools", self.tool_manifest_context(), "dynamic", "tooling"),
             PromptPart("session.context", "Session", self.workflow_context(), "dynamic", "session"),
             PromptPart("memory.preferences", "Memory", self.memory_context(), "dynamic", "memory"),

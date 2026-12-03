@@ -61,6 +61,8 @@ Copy-Item configs/agent.example.yaml configs/agent.local.yaml
 | `video` | 渲染时必填 | 逐镜头视频生成 |
 | `image_selection.num_candidates` | 可选 | 每帧候选图数量,默认 2;设为 1 则不做视觉筛选 |
 | `embedding`、`reranker` | 否 | 小说规划的向量检索与重排序；不配置时用内置的字词匹配检索 |
+| `content.rating` | 否 | 内容分级,`general`(默认)或 `adult`,见下 |
+| `network.local_only` | 否 | 仅限本地:模型服务地址必须在本机或内网,见下 |
 
 两条容易踩坑的规则:
 
@@ -78,6 +80,23 @@ $env:AIMAX_VIDEO_API_KEY = "<你的 Key>"
 ```
 
 `AIMAX_API_KEY` 可作为 llm、image、video 三者共用的兜底 Key。
+
+#### 内容分级与全自托管部署
+
+`content.rating`(或环境变量 `AIMAX_CONTENT_RATING`)决定给模型的内容要求:
+
+- `general`(默认):故事和分镜保持适合所有观众,敏感画面用暗示代替。
+- `adult`:面向成人观众的制作方使用。成人题材按剧本原样写,但有两条不放宽:所有角色必须是成年人;不得出现真实人物。
+
+这个设置只改变提示词,不检查模型的产出,也不能让托管服务接受它们禁止的内容。用 `adult` 时应当全部使用自己部署的模型:
+
+- `llm.base_url` 指向本机或内网的 OpenAI 兼容服务(例如 Ollama 的 `http://127.0.0.1:11434/v1`)。
+- `image` 和 `video` 写 `provider: comfyui` 并各自指定工作流。
+- `embedding`、`reranker` 不配置,用内置检索。
+- 三个 `base_url` 都必须显式填写:留空时会回退到默认的托管服务地址。
+- 打开 `network.local_only: true`(或 `AIMAX_LOCAL_ONLY=1`):之后任何指向本机和内网以外的服务地址都会直接报错、不发请求,留空回退到托管地址的情况也会被拦住。公司自己的域名写进 `network.allowed_hosts`。打开后不能使用命令行大脑(`llm.cli`、`llm.command`)。这个开关只管智能体运行时的配置,直跑管线用的 `configs/idea2video*.yaml`、`configs/script2video*.yaml` 不受它约束。
+
+成年人和真实人物这两条只写在提示词里,模型未必总是遵守,成片仍需人工审核;当地法规要求的处理(例如打码)也要在后期完成。
 
 ### 直跑管线(`main_idea2video.py`、`main_script2video.py`)
 
