@@ -376,17 +376,19 @@ class Script2VideoPipeline:
             )
             for camera in camera_tree
         ]
+        # Every keyframe first, then the clips: a local server keeps one model loaded
+        # at a time, and alternating image and video jobs reloads it for each one.
+        await asyncio.gather(*tasks)
+        _emit_render_progress(progress, "frames_done", "All keyframes ready", {"shot_count": len(shot_descriptions)})
 
         _emit_render_progress(progress, "video_clips_start", "Generating video clips for shots", {"shot_count": len(shot_descriptions)})
-        video_tasks = [
+        await asyncio.gather(*[
             self.generate_video_for_single_shot(
                 shot_description=shot_description,
                 progress=progress,
             )
             for shot_description in shot_descriptions
-        ]
-        tasks.extend(video_tasks)
-        await asyncio.gather(*tasks)
+        ])
 
         final_video_path = os.path.join(self.working_dir, "final_video.mp4")
         if os.path.exists(final_video_path):

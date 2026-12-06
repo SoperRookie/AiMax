@@ -77,6 +77,34 @@ class TestRenderPrioritisesParentShots(unittest.IsolatedAsyncioTestCase):
             for call in pipeline.generate_frames_for_single_camera.await_args_list:
                 self.assertEqual(call.kwargs["priority_shot_idxs"], [1])
 
+    async def test_every_keyframe_is_ready_before_the_first_clip_starts(self):
+        # Alternating image and video jobs makes a local server reload its model for each one.
+        with tempfile.TemporaryDirectory() as tmp:
+            pipeline = Script2VideoPipeline(chat_model=MagicMock(), image_generator=MagicMock(), video_generator=MagicMock(), working_dir=tmp)
+            shots = [_shot(0, cam_idx=0), _shot(1, cam_idx=1)]
+            order = []
+
+            async def frames(camera, **kwargs):
+                order.append(f"frames_start_{camera.idx}")
+                await asyncio.sleep(0.01 * (2 - camera.idx))
+                order.append(f"frames_done_{camera.idx}")
+
+            async def clip(shot_description, **kwargs):
+                order.append(f"clip_{shot_description.idx}")
+
+            pipeline.design_storyboard = AsyncMock(return_value=[])
+            pipeline.decompose_visual_descriptions = AsyncMock(return_value=shots)
+            pipeline.construct_camera_tree = AsyncMock(return_value=[Camera(idx=0, active_shot_idxs=[0]), Camera(idx=1, active_shot_idxs=[1])])
+            pipeline.generate_frames_for_single_camera = frames
+            pipeline.generate_video_for_single_shot = clip
+            open(os.path.join(tmp, "final_video.mp4"), "wb").close()
+            stages = []
+
+            await pipeline(script="s", user_requirement="", style="", characters=[], character_portraits_registry={}, quiet=True, progress=lambda stage, message, metadata: stages.append(stage))
+
+            self.assertEqual(order, ["frames_start_0", "frames_start_1", "frames_done_1", "frames_done_0", "clip_0", "clip_1"])
+            self.assertLess(stages.index("frames_done"), stages.index("video_clips_start"))
+
 
 class TestEventDictsAreInstanceState(unittest.TestCase):
     def _pipeline(self, working_dir):
