@@ -2,13 +2,14 @@ import logging
 import json
 from typing import List, Tuple
 from pydantic import BaseModel, Field, StrictInt
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 from langchain.chat_models.base import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.exceptions import OutputParserException
 from utils.robust_json_parser import TrailingCommaTolerantPydanticOutputParser as PydanticOutputParser, strip_trailing_commas
 from langchain.chat_models import init_chat_model
 from utils.image import image_path_to_b64
+from utils.vision_support import is_no_vision_error
 
 
 
@@ -105,6 +106,8 @@ class BestImageSelector:
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=1, max=4),
+        # A model that takes no images will not start taking them on a second try.
+        retry=retry_if_exception(lambda error: not is_no_vision_error(error)),
         reraise=True,
         after=lambda retry_state: logging.warning(f"Retrying best image selection due to {retry_state.outcome.exception()}"),
     )

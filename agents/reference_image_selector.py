@@ -9,6 +9,7 @@ from langchain.chat_models import init_chat_model
 from utils.image import image_path_to_b64
 
 from utils.retry import after_func
+from utils.vision_support import is_no_vision_error
 
 system_prompt_template_select_reference_images_only_text = \
 """
@@ -143,6 +144,41 @@ class ReferenceImageSelector:
     ):
 
         self.chat_model = chat_model
+        # Cleared the first time the model turns out to take no images; from then on
+        # references are chosen from their text descriptions alone.
+        self.sees_images = True
+
+
+    async def _select(
+        self,
+        image_path_and_text_pairs: List[Tuple[str, str]],
+        frame_description: str,
+        with_images: bool,
+    ) -> RefImageIndicesAndTextPrompt:
+        human_content = []
+        for idx, (image_path, text) in enumerate(image_path_and_text_pairs):
+            human_content.append({
+                "type": "text",
+                "text": f"Image {idx}: {text}"
+            })
+            if with_images:
+                human_content.append({
+                    "type": "image_url",
+                    "image_url": {"url": image_path_to_b64(image_path)}
+                })
+        human_content.append({
+            "type": "text",
+            "text": human_prompt_template_select_reference_images.format(frame_description=frame_description)
+        })
+
+        parser = PydanticOutputParser(pydantic_object=RefImageIndicesAndTextPrompt)
+        template = system_prompt_template_select_reference_images_multimodal if with_images else system_prompt_template_select_reference_images_only_text
+        messages = [
+            SystemMessage(content=template.format(format_instructions=parser.get_format_instructions())),
+            HumanMessage(content=human_content)
+        ]
+        chain = self.chat_model | parser
+        return await chain.ainvoke(messages)
 
 
     @retry(
@@ -154,74 +190,39 @@ class ReferenceImageSelector:
         available_image_path_and_text_pairs: List[Tuple[str, str]],
         frame_description: str,
     ):
-        filtered_image_path_and_text_pairs = available_image_path_and_text_pairs
-
-        # 1. filter images using text-only model
-        if len(available_image_path_and_text_pairs) >= 8:
-            human_content = []
-            for idx, (_, text) in enumerate(available_image_path_and_text_pairs):
-                human_content.append({
-                    "type": "text",
-                    "text": f"Image {idx}: {text}"
-                })
-            human_content.append({
-                "type": "text",
-                "text": human_prompt_template_select_reference_images.format(frame_description=frame_description)
-            })
-            parser = PydanticOutputParser(pydantic_object=RefImageIndicesAndTextPrompt)
-
-            messages = [
-                SystemMessage(content=system_prompt_template_select_reference_images_only_text.format(format_instructions=parser.get_format_instructions())),
-                HumanMessage(content=human_content)
-            ]
-
-            chain = self.chat_model | parser
-
-            try:
-                ref = await chain.ainvoke(messages)
-                filtered_image_path_and_text_pairs = select_pairs_by_indices(available_image_path_and_text_pairs, ref.ref_image_indices)
-                logging.info(f"Filtered image idx:{ref.ref_image_indices}")
-                
-            except Exception as e:
-                logging.error(f"Error get image prompt: \n{e}")
-                raise e
-
-        # 2. filter images using multimodal model
-        human_content = []
-        for idx, (image_path, text) in enumerate(filtered_image_path_and_text_pairs):
-            human_content.append({
-                "type": "text",
-                "text": f"Image {idx}: {text}"
-            })
-            human_content.append({
-                "type": "image_url",
-                "image_url": {"url": image_path_to_b64(image_path)}
-            })
-        human_content.append({
-            "type": "text",
-            "text": human_prompt_template_select_reference_images.format(frame_description=frame_description)
-        })
-
-        parser = PydanticOutputParser(pydantic_object=RefImageIndicesAndTextPrompt)
-
-        messages = [
-            SystemMessage(content=system_prompt_template_select_reference_images_multimodal.format(format_instructions=parser.get_format_instructions())),
-            HumanMessage(content=human_content)
-        ]
-
-        chain = self.chat_model | parser
+        pairs = available_image_path_and_text_pairs
+        response = None
 
         try:
-            response = await chain.ainvoke(messages)
-            reference_image_path_and_text_pairs = select_pairs_by_indices(filtered_image_path_and_text_pairs, response.ref_image_indices)
-            return {
-                "reference_image_path_and_text_pairs": reference_image_path_and_text_pairs,
-                "text_prompt": response.text_prompt,
-            }
+            # 1. narrow a long list down from the text descriptions alone
+            if len(pairs) >= 8:
+                response = await self._select(pairs, frame_description, with_images=False)
+                logging.info(f"Filtered image idx:{response.ref_image_indices}")
+                narrowed = select_pairs_by_indices(pairs, response.ref_image_indices)
+                if self.sees_images:
+                    pairs = narrowed
 
+            # 2. choose by looking at the images, when the model can
+            if self.sees_images:
+                try:
+                    response = await self._select(pairs, frame_description, with_images=True)
+                except Exception as e:
+                    if not is_no_vision_error(e):
+                        raise
+                    self.sees_images = False
+                    # Any earlier answer indexed the full list, not the narrowed one.
+                    response = None
+                    logging.warning("The chat model does not accept images; choosing reference images from their descriptions only")
+            if response is None:
+                response = await self._select(pairs, frame_description, with_images=False)
         except Exception as e:
             logging.error(f"Error get image prompt: \n{e}")
             raise e
+
+        return {
+            "reference_image_path_and_text_pairs": select_pairs_by_indices(pairs, response.ref_image_indices),
+            "text_prompt": response.text_prompt,
+        }
 
 
 

@@ -13,6 +13,7 @@ from moviepy import VideoFileClip, concatenate_videoclips
 from PIL import Image
 from agents import *
 from agents.best_image_selector import BestImageSelector
+from utils.vision_support import is_no_vision_error
 from agents.environment_designer import EnvironmentDesigner
 from interfaces.environment_design import EnvironmentDesign
 from utils.dialogue import dialogue_plan
@@ -715,12 +716,20 @@ class Script2VideoPipeline:
                         candidate_image_paths=[item[2] for item in valid],
                     )
                 except Exception as exc:
-                    selection.update(status="selection_failed", error_type=type(exc).__name__)
-                    save_selection()
-                    raise
-                selected = valid[response.best_image_index]
-                reason = response.reason
-                selection["selection_method"] = "vlm"
+                    if not is_no_vision_error(exc):
+                        selection.update(status="selection_failed", error_type=type(exc).__name__)
+                        save_selection()
+                        raise
+                    logging.warning("The chat model does not accept images; keeping the first image candidate")
+                    response = None
+                if response is None:
+                    selected = valid[0]
+                    reason = "The chat model does not accept images; the first valid candidate was kept."
+                    selection["selection_method"] = "first_valid_no_vision"
+                else:
+                    selected = valid[response.best_image_index]
+                    reason = response.reason
+                    selection["selection_method"] = "vlm"
             selection.update(status="selected", selected_candidate_index=selected[0], reason=reason)
             save_selection()
             _emit_render_progress(progress, "image_selection_done", f"Selected image candidate {selected[0] + 1}", {"index": selected[0], "count": len(valid), "selection_method": selection["selection_method"]})

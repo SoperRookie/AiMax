@@ -1,13 +1,19 @@
 """Regression tests for small crash bugs in helper stringification paths."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+from PIL import Image
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
+
 from agent_runtime.context_compactor import ContextCompactor
-from interfaces import CharacterInScene
+from agents.reference_image_selector import ReferenceImageSelector
+from interfaces import CharacterInScene, ImageOutput
 from interfaces.shot_description import ShotBriefDescription
 from pipelines.script2video_pipeline import Script2VideoPipeline, _portrait_references
 
@@ -87,6 +93,95 @@ class TestScriptPortraitsDoNotAbortTheRender(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_portrait_references(self._characters()[1:], registry), [])
         hero = CharacterInScene(idx=0, identifier_in_scene="Hero", is_visible=True, static_features="adult", dynamic_features=None)
         self.assertEqual(_portrait_references([hero, self._characters()[1]], registry), [("hero.png", "front view")])
+
+
+NO_VISION_ERROR = "Error code: 400 - {'error': {'message': 'Multimodal data provided, but model does not support multimodal requests.'}}"
+
+
+def _text_only_model(calls, answer):
+    """A chat model that refuses any request carrying an image, as a text-only model does."""
+    def respond(messages):
+        has_images = any(isinstance(block, dict) and block.get("type") == "image_url" for block in messages[-1].content)
+        calls.append(has_images)
+        if has_images:
+            raise RuntimeError(NO_VISION_ERROR)
+        return AIMessage(content=json.dumps(answer(messages)))
+    return RunnableLambda(respond)
+
+
+class TestTextOnlyModelCanStillRender(unittest.IsolatedAsyncioTestCase):
+    """A chat model that takes no images used to fail the render at the first keyframe."""
+
+    def _pairs(self, tmp, count):
+        pairs = []
+        for index in range(count):
+            path = Path(tmp) / f"ref_{index}.png"
+            Image.new("RGB", (4, 4)).save(path)
+            pairs.append((str(path), f"reference {index}"))
+        return pairs
+
+    async def test_references_are_chosen_from_descriptions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = []
+            selector = ReferenceImageSelector(chat_model=_text_only_model(calls, lambda messages: {"ref_image_indices": [1], "text_prompt": "use Image 0"}))
+            pairs = self._pairs(tmp, 3)
+            with self.assertLogs(level="WARNING"):
+                first = await selector.select_reference_images_and_generate_prompt(pairs, "the frame")
+            self.assertEqual(first["reference_image_path_and_text_pairs"], [pairs[1]])
+            self.assertEqual(first["text_prompt"], "use Image 0")
+            self.assertEqual(calls, [True, False])
+            # Once known, images are not sent again.
+            await selector.select_reference_images_and_generate_prompt(pairs, "the next frame")
+            self.assertEqual(calls, [True, False, False])
+
+    async def test_a_long_reference_list_keeps_its_indices_straight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = []
+            # Each answer picks the last image it was shown, so a mix-up between
+            # the full list and the narrowed one picks the wrong file.
+            def answer(messages):
+                shown = sum(1 for block in messages[-1].content if block["text"].startswith("Image "))
+                return {"ref_image_indices": [shown - 1], "text_prompt": "p"}
+            selector = ReferenceImageSelector(chat_model=_text_only_model(calls, answer))
+            pairs = self._pairs(tmp, 9)
+            with self.assertLogs(level="WARNING"):
+                result = await selector.select_reference_images_and_generate_prompt(pairs, "the frame")
+            self.assertEqual(result["reference_image_path_and_text_pairs"], [pairs[8]])
+            result = await selector.select_reference_images_and_generate_prompt(pairs, "the next frame")
+            self.assertEqual(result["reference_image_path_and_text_pairs"], [pairs[8]])
+
+    async def test_other_model_errors_still_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def respond(messages):
+                raise RuntimeError("Error code: 500 - upstream unavailable")
+            selector = ReferenceImageSelector(chat_model=RunnableLambda(respond))
+            with self.assertRaises(Exception):
+                await selector.select_reference_images_and_generate_prompt(self._pairs(tmp, 2), "the frame")
+            self.assertTrue(selector.sees_images)
+
+    async def test_first_candidate_is_kept_when_candidates_cannot_be_compared(self):
+        class Generator:
+            def __init__(self):
+                self.count = 0
+
+            async def generate_single_image(self, **kwargs):
+                self.count += 1
+                return ImageOutput(fmt="pil", ext="png", data=Image.new("RGB", (16, 9), (self.count, 0, 0)))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = []
+            pipeline = Script2VideoPipeline(chat_model=_text_only_model(calls, lambda messages: {}), image_generator=Generator(), video_generator=MagicMock(), working_dir=tmp, num_image_candidates=2)
+            directory = Path(tmp) / "candidates"
+            with self.assertLogs(level="WARNING"):
+                await pipeline.generate_and_select_best_image(
+                    prompt="p", reference_image_paths=[], reference_image_path_and_text_pairs=[],
+                    target_description="target", candidates_save_dir=str(directory),
+                )
+            record = json.loads((directory / "selection.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["status"], "selected")
+            self.assertEqual(record["selection_method"], "first_valid_no_vision")
+            # Asked once: a model that takes no images is not asked again.
+            self.assertEqual(calls, [True])
 
 
 if __name__ == "__main__":

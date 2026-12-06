@@ -44,7 +44,7 @@ video_generator:
 
 # 关键帧挑选：每个关键帧生成几张候选图，由对话模型看图选出最好的一张。
 image_selection:
-  num_candidates: 2  # 设为 1 则不做挑选；大于 1 时对话模型必须支持看图。
+  num_candidates: 2  # 设为 1 则不做挑选；对话模型不支持看图时建议设为 1（否则直接取第一张）。
 
 # 产物输出目录。已存在的产物会被跳过，重新运行即可断点续跑。
 working_dir: .working_dir/idea2video

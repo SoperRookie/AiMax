@@ -9,7 +9,8 @@
 # 例如 AIMAX_LLM_API_KEY；多人共用或 CI 环境建议只用环境变量。
 
 # 对话与规划用的大模型：负责对话、选择工具、写故事/剧本/分镜。
-# 模型必须支持工具调用；image_selection.num_candidates 大于 1 时还必须支持看图。
+# 模型必须支持工具调用。最好也支持看图：渲染时要看着角色肖像和已有画面挑参考图、在候选图里选最好的一张。
+# 模型不支持看图时渲染照样能跑：参考图改为只按文字描述挑，候选图直接取第一张，画面一致性会差一些。
 llm:
   model_provider: openai          # 接口协议，OpenAI 兼容接口填 openai
   model: <YOUR_LLM_MODEL>         # 模型名，例如 gpt-4o；本地 Ollama 填 qwen3-vl:8b 这类名字
@@ -80,10 +81,12 @@ image:
 #   params:
 #     frames: 81
 #     fps: 16
+#   仓库自带的视频工作流：wan2.2_i2v.json（上面的写法），以及 minimax_h3_i2v.json（带声音，单个镜头可到 15 秒；
+#   用它时 width 864、fps 24，frames 填 秒数×24，例如 243 约 10 秒）。
 #   params 里的值可以用环境变量 AIMAX_VIDEO_PARAMS（JSON 对象）临时覆盖，Web 页面的“视频时长”就是这么改帧数的。
 
 # 关键帧挑选：每个关键帧并发生成若干张候选图，再由上面的 llm 看图选出最好的一张。
-# 设为 1 表示只生成一张、不做挑选（此时 llm 不需要支持看图）。
+# 设为 1 表示只生成一张、不做挑选。llm 不支持看图时建议设为 1，多生成的候选图用不上。
 image_selection:
   num_candidates: 2
 
