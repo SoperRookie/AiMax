@@ -12,6 +12,13 @@ from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
 from agent_runtime.context_compactor import ContextCompactor
+from agent_runtime.llm import AssistantMessage
+from agent_runtime.loop import AgentLoop
+from agent_runtime.models import ToolCall, ToolResult
+from agent_runtime.prompts import PromptBuilder
+from agent_runtime.session_index import SessionIndex
+from agent_runtime.tool_executor import ToolExecutor
+from agent_runtime.tools import ToolArgumentSchema, ToolRegistry, ToolSpec
 from agents.reference_image_selector import ReferenceImageSelector
 from interfaces import CharacterInScene, ImageOutput
 from interfaces.shot_description import ShotBriefDescription
@@ -182,6 +189,50 @@ class TestTextOnlyModelCanStillRender(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(record["selection_method"], "first_valid_no_vision")
             # Asked once: a model that takes no images is not asked again.
             self.assertEqual(calls, [True])
+
+
+class _TextOnlyAgentLLM:
+    """An agent LLM that refuses any request carrying an image."""
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.saw_images = []
+
+    async def complete(self, messages, tools):
+        has_images = any(
+            isinstance(message.get("content"), list) and any(block.get("type") == "image_url" for block in message["content"])
+            for message in messages
+        )
+        self.saw_images.append(has_images)
+        if has_images:
+            raise RuntimeError(NO_VISION_ERROR)
+        return self.responses.pop(0)
+
+
+class TestTextOnlyModelCanStillViewImages(unittest.IsolatedAsyncioTestCase):
+    """view_image used to fail the whole turn when the model takes no images."""
+
+    async def test_the_turn_continues_without_the_pixels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            index = SessionIndex(tmp)
+
+            def view(args):
+                return ToolResult("view_image", True, "image loaded", {"path": "frame.png"}, model_content=[{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,ZmFrZQ=="}}])
+
+            registry = ToolRegistry([ToolSpec("view_image", "View image", view, schema={"path": ToolArgumentSchema(str, True)})])
+            look = AssistantMessage(tool_calls=[ToolCall(name="view_image", arguments={"path": "frame.png"})])
+            llm = _TextOnlyAgentLLM([look, AssistantMessage(text="I cannot see images."), look, AssistantMessage(text="Still cannot.")])
+            loop = AgentLoop(index, PromptBuilder(f"{tmp}/prompts", index, registry), registry, ToolExecutor(registry, index), llm)
+
+            events = [event async for event in loop.stream_events("look at the frame")]
+            self.assertFalse([event for event in events if event["type"] == "error"])
+            self.assertEqual(events[-2]["assistant"], "I cannot see images.")
+            self.assertEqual(llm.saw_images, [False, True, False])
+
+            # Once known, images are not sent again.
+            events = [event async for event in loop.stream_events("look again")]
+            self.assertFalse([event for event in events if event["type"] == "error"])
+            self.assertEqual(llm.saw_images[3:], [False, False])
 
 
 if __name__ == "__main__":

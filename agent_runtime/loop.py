@@ -13,6 +13,7 @@ from .prompts import PromptBuilder
 from .session_index import SessionIndex
 from .tool_executor import ToolExecutor
 from .tools import ToolRegistry, build_builtin_registry
+from utils.vision_support import is_no_vision_error
 
 MAX_TOOL_PASSES = 50
 
@@ -26,6 +27,8 @@ class AgentLoop:
         self.llm = llm
         self.context_compactor = context_compactor or ContextCompactor(llm)
         self.history: list[dict[str, Any]] = []
+        # Cleared the first time the model refuses a request for carrying an image.
+        self.sees_images = True
 
     async def compact_history(self, *, reason: str = "manual") -> str:
         if not self.history:
@@ -70,6 +73,11 @@ class AgentLoop:
             try:
                 assistant = await self.llm.complete(runtime_messages, tools=tool_schemas)
             except Exception as exc:
+                if is_no_vision_error(exc) and _replace_images_with_note(runtime_messages):
+                    # A text-only model: carry on without the pixels instead of failing the turn.
+                    self.sees_images = False
+                    yield {"type": "status", "turn_id": control.turn_id, "phase": "sampling_assistant", "message": "The model does not accept images; continuing without them"}
+                    continue
                 status = "failed"
                 final_text = f"Agent LLM request failed: {exc}"
                 transitions.append(_transition("sampling_assistant", "finalizing_answer", "llm_sampling_failed"))
@@ -118,7 +126,9 @@ class AgentLoop:
                 runtime_messages.append({"role": "tool", "tool_call_id": call.id, "name": result.name, "content": json.dumps(result.as_dict(), ensure_ascii=False)})
                 if result.model_content:
                     round_model_content.extend(result.model_content)
-            if round_model_content:
+            if round_model_content and not self.sees_images:
+                runtime_messages.append({"role": "user", "content": NO_VISION_NOTE})
+            elif round_model_content:
                 runtime_messages.append(
                     {
                         "role": "user",
@@ -185,3 +195,21 @@ def build_runtime(workspace_root: str | Path = ".", llm: Any | None = None, adap
     prompt_builder = PromptBuilder(root / "prompts", session_index, registry)
     resolved_llm = llm or default_agent_llm(str(root))
     return AgentLoop(session_index, prompt_builder, registry, executor, resolved_llm, ContextCompactor(resolved_llm))
+
+
+NO_VISION_NOTE = (
+    "Tool-provided image observation(s) could not be shown: the configured model does not accept images. "
+    "This is not a new user request. Do not describe or judge what the image looks like; say that you cannot "
+    "see images with this model, and use only the tool result's text and metadata."
+)
+
+
+def _replace_images_with_note(messages: list[dict[str, Any]]) -> bool:
+    """Swap every message that carries image blocks for a text note. True when any was swapped."""
+    replaced = False
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, list) and any(isinstance(block, dict) and block.get("type") == "image_url" for block in content):
+            message["content"] = NO_VISION_NOTE
+            replaced = True
+    return replaced
