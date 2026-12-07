@@ -38,6 +38,7 @@ from .local_retrieval import FallbackEmbeddings, LexicalEmbeddings, PassThroughR
 from .config import api_provider_from_base_url, comfyui_options, embedding_api_key, embedding_base_url, embedding_model, embedding_model_provider, image_api_key, image_base_url, image_model, image_provider, llm_api_key, llm_base_url, llm_cli_command, llm_model, llm_model_provider, reranker_api_key, reranker_base_url, reranker_model, video_api_key, video_base_url, video_model, video_provider
 from .models import ToolResult
 from .config import image_num_candidates
+from .run_log import run_log_active
 from utils.image_selection import DEFAULT_IMAGE_CANDIDATES
 from .tools import ToolArgumentSchema, ToolRuntimeContext, ToolSpec
 
@@ -529,7 +530,10 @@ _PIPELINE_OUTPUT_SINK = _DiscardStream()
 @contextmanager
 def _suppress_pipeline_output():
     previous_disable_level = logging.root.manager.disable
-    logging.disable(logging.WARNING)
+    # With the run log on, what the pipelines report goes to that file and nowhere
+    # else; without it, warnings would land on the front end's stderr.
+    if not run_log_active():
+        logging.disable(logging.WARNING)
     try:
         with redirect_stdout(_PIPELINE_OUTPUT_SINK), redirect_stderr(_PIPELINE_OUTPUT_SINK):
             yield

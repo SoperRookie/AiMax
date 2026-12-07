@@ -16,7 +16,7 @@ const UNBUFFERED = new Set(['sessions_changed', 'prompt_trace', 'bridge_status',
 
 const idleTurn = () => ({state: 'idle', text: '', since: '', events: [], tool: '', progress: ''});
 
-export function createAgentPool({repoRoot, agentCommand, agentEntry, send, onSessionsChanged, maxRunning = 2}) {
+export function createAgentPool({repoRoot, agentCommand, agentEntry, send, onSessionsChanged, maxRunning = 2, log = () => {}}) {
   const agents = new Map(); // sessionId -> agent
   let eventSeq = 0;
   let queueOrder = 0;
@@ -44,6 +44,19 @@ export function createAgentPool({repoRoot, agentCommand, agentEntry, send, onSes
 
   function isAlive(agent) {
     return Boolean(agent.sessionId) && agents.get(agent.sessionId) === agent;
+  }
+
+  // What the server's own console shows of an agent's work: tools, progress and errors.
+  function report(agent, event) {
+    const tool = event.tool?.name || event.tool_result?.name || '';
+    let text = '';
+    if (event.type === 'tool_start') text = `${tool} started`;
+    else if (event.type === 'tool_progress') text = `${tool}: ${event.progress?.message || ''}`;
+    else if (event.type === 'tool_result') text = event.tool_result?.ok ? `${tool} done` : `${tool} FAILED: ${String(event.tool_result?.content || '').slice(0, 2000)}`;
+    else if (event.type === 'error') text = `ERROR: ${event.message || ''}`;
+    else if (event.type === 'terminal') text = `${event.stream || 'stdout'}: ${event.line || ''}`;
+    else if (event.type === 'done') text = 'turn done';
+    if (text) log(`[${agent.sessionId || 'new project'}] ${text}`);
   }
 
   // -- tasks -------------------------------------------------------------------
@@ -197,7 +210,9 @@ export function createAgentPool({repoRoot, agentCommand, agentEntry, send, onSes
       stderrTail = `${stderrTail}${chunk}`.slice(-2000);
       if (!isAlive(agent)) return;
       for (const line of String(chunk).split(/\r?\n/)) {
-        if (line.trim()) broadcast({type: 'terminal', stream: 'stderr', line}, agent);
+        if (!line.trim()) continue;
+        report(agent, {type: 'terminal', stream: 'stderr', line});
+        broadcast({type: 'terminal', stream: 'stderr', line}, agent);
       }
     });
     child.on('error', (error) => {
@@ -251,6 +266,7 @@ export function createAgentPool({repoRoot, agentCommand, agentEntry, send, onSes
       agent.turn.progress = event.progress?.message || (event.type === 'tool_start' ? '' : agent.turn.progress);
       tasksChanged(true);
     }
+    report(agent, event);
     broadcast(event, agent);
     if (event.type === 'session' || event.type === 'done') void onSessionsChanged();
     if (event.type === 'done' || event.type === 'error') finishTurn(agent);

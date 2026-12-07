@@ -39,6 +39,8 @@ const agents = createAgentPool({
   agentEntry: process.env.AIMAX_AGENT_ENTRY || 'main_agent.py',
   send,
   maxRunning: maxRunningTasks,
+  // AIMAX_WEB_QUIET=1 keeps the agents' progress out of this console; it is still in .aimax/logs.
+  log: process.env.AIMAX_WEB_QUIET === '1' ? () => {} : (line) => console.log(`${new Date().toLocaleTimeString('en-GB')} ${line}`),
   onSessionsChanged: async () => send({type: 'sessions_changed', ...(await readSessionState(repoRoot))}),
 });
 

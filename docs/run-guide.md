@@ -157,6 +157,13 @@ npm run build && npm run start     # 构建后以生产模式运行
 
 默认地址是 http://127.0.0.1:4173,可用 `AIMAX_WEB_HOST` 和 `AIMAX_WEB_PORT` 修改。在 Git Bash 里也可以用 `./aimax web` 和 `./aimax web start`,在 PowerShell 里用 `.\start.ps1`。
 
+### 日志在哪里
+
+- **启动 Web 服务的终端窗口**:每个项目的工具调用、渲染进度和错误会逐行打印,行首是时间和项目 ID。不想看可以设 `AIMAX_WEB_QUIET=1`。
+- **`.aimax/logs/aimax-<日期>.log`**:智能体进程写的完整日志,包括工具调用与进度、每个错误、以及管线里的警告(例如"模型不支持看图,改按文字描述挑参考图")。Web、终端界面和 `main_agent.py` 都会写;同一工作区的多个项目写进同一个文件,每行带进程号和项目 ID。用 `AIMAX_LOG_LEVEL=DEBUG` 可以看到更细的内容。在 PowerShell 里实时查看:`Get-Content .aimax\logsimax-*.log -Wait -Tail 50 -Encoding utf8`。
+- **`.aimax/logs/tool_calls.jsonl`**:每次工具调用的参数和结果。
+- ComfyUI 和 Ollama 自己的报错在它们各自的窗口里,不在这里。
+
 ### 直跑管线
 
 输入内容写在脚本顶部的变量里,改完再运行:

@@ -41,6 +41,9 @@ def load_session_index():
 
 
 def print_event(event: dict[str, Any], *, jsonl: bool) -> None:
+    from agent_runtime.run_log import log_event
+
+    log_event(event)
     out = event_stdout()
     if jsonl:
         print(json.dumps(event, ensure_ascii=False, default=str), file=out, flush=True)
@@ -155,8 +158,17 @@ async def amain(argv: list[str] | None = None) -> int:
 
 
 def main() -> None:
+    from agent_runtime.run_log import setup_run_log
+
+    setup_run_log(".")
     try:
         raise SystemExit(asyncio.run(amain()))
+    except Exception:
+        # The traceback also goes to stderr as usual; the log keeps it after the window is gone.
+        import logging
+
+        logging.getLogger("aimax").exception("The agent process stopped on an error")
+        raise
     except KeyboardInterrupt:
         print("", file=sys.stderr)
         raise SystemExit(130)
